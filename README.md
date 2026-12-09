@@ -116,7 +116,7 @@ El ejecutable queda en `dist\OptiChek.exe`. Requiere Python 3.12+.
 
 Las carpetas `admin/` y `docs/` son de uso interno y documentación. Lo que se entrega al cliente es **solo `dist\OptiChek.exe`**.
 
-`config.json` y `servicios\` se crean localmente en la carpeta del ejecutable: `config.json` guarda solo el último servicio/técnico y `servicios\` guarda los datos de cada cliente. Nunca distribuyas tu `config.json` ni tu carpeta `servicios\`, porque son datos de tu equipo y de tus clientes.
+`config.json` y `servicios\` se crean localmente en la carpeta del ejecutable. `config.json` guarda la sesión del técnico (incluye tokens de Firebase), su perfil y el último servicio abierto; `servicios\` guarda los escaneos y PDFs de cada cliente. **Nunca distribuyas tu `config.json` ni tu carpeta `servicios\`**: son datos de tu equipo y de tus clientes. La app los vuelve a crear sola en una instalación nueva.
 
 Los umbrales del diagnóstico (batería mínima, % de RAM aceptable, etc.) son constantes al inicio de `nucleo.py`, fáciles de ajustar.
 
