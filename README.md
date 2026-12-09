@@ -52,7 +52,7 @@ Si DISM falla con `0x800f0915` ("No se encontró el contenido de reparación"), 
 
 ## Uso recomendado
 
-1. Copiá `OptiChek.exe` a un pendrive junto con una carpeta vacía llamada `servicios`
+1. Copiá solo `OptiChek.exe` a un pendrive. La app crea sola la carpeta `servicios\` al crear el primer servicio
 2. En casa del cliente: ejecutá el programa, creá el servicio con nombre del cliente y técnico
 3. Hacé el **escaneo inicial** (queda como #001) y entregale al cliente su PDF
 4. Realizá el mantenimiento
@@ -114,7 +114,9 @@ El ejecutable queda en `dist\OptiChek.exe`. Requiere Python 3.12+.
 | `compilar.bat` | Compila el ejecutable con PyInstaller |
 | `Iniciar.bat` | Abre la app desde el código (sin compilar) |
 
-Las carpetas `admin/` y `docs/` son de uso interno y documentación. Lo que se entrega al cliente es solo `dist\OptiChek.exe` junto con `servicios\` y `config.json`.
+Las carpetas `admin/` y `docs/` son de uso interno y documentación. Lo que se entrega al cliente es **solo `dist\OptiChek.exe`**.
+
+`config.json` y `servicios\` se crean localmente en la carpeta del ejecutable: `config.json` guarda solo el último servicio/técnico y `servicios\` guarda los datos de cada cliente. Nunca distribuyas tu `config.json` ni tu carpeta `servicios\`, porque son datos de tu equipo y de tus clientes.
 
 Los umbrales del diagnóstico (batería mínima, % de RAM aceptable, etc.) son constantes al inicio de `nucleo.py`, fáciles de ajustar.
 
