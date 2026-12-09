@@ -97,13 +97,13 @@ Endpoints desplegados:
 El cliente paga por el link de Mercado Pago, te envía su email y vos corrés:
 
 ```bat
-pip install -r requirements-admin.txt
+pip install -r admin/requirements-admin.txt
 set FIREBASE_SERVICE_ACCOUNT=C:\ruta\service-account.json
 
-python activar_licencia.py cliente@email.com 365
-python activar_licencia.py cliente@email.com --vence 2027-12-08
-python activar_licencia.py cliente@email.com --ver
-python activar_licencia.py cliente@email.com --quitar
+python admin/activar_licencia.py cliente@email.com 365
+python admin/activar_licencia.py cliente@email.com --vence 2027-12-08
+python admin/activar_licencia.py cliente@email.com --ver
+python admin/activar_licencia.py cliente@email.com --quitar
 ```
 
 Para obtener la service account (no requiere Blaze):
@@ -128,10 +128,10 @@ Flujo para probar con varias personas:
    Crear cuenta** (email, contraseña y nombre).
 2. Te pasa su email.
 3. Vos activás su licencia:
-   - **`Hacer_Tecnico.bat`** (recomendado): pide email, días y si querés
-     verificar el email. Requiere `service-account.json` en la carpeta del
+   - **`admin/Hacer_Tecnico.bat`** (recomendado): pide email, días y si querés
+     verificar el email. Requiere `service-account.json` en la carpeta `admin` (junto a los `.bat`)
      proyecto.
-   - **`Hacer_Tecnico_Sin_Service_Account.bat`**: usa la sesión de
+   - **`admin/Hacer_Tecnico_Sin_Service_Account.bat`**: usa la sesión de
      `firebase login` de esta PC. Sirve para pruebas rápidas, sin descargar la
      service account. Requiere Node.js y la CLI de Firebase logueada; solo
      funciona en la PC del creador.
@@ -144,7 +144,7 @@ dejá **n** y que confirmen su email normalmente.
 Para dar de baja una licencia de prueba:
 
 ```bat
-python activar_licencia.py email@ejemplo.com --quitar
+python admin/activar_licencia.py email@ejemplo.com --quitar
 ```
 
 Las licencias de prueba son licencias reales: usá pocos días (7, 15 o 30) para
@@ -155,9 +155,9 @@ quienes solo están probando.
 Necesitás una service account de Firebase (nunca la subas al repo):
 
 ```bat
-pip install -r requirements-admin.txt
+pip install -r admin/requirements-admin.txt
 set FIREBASE_SERVICE_ACCOUNT=C:\ruta\service-account.json
-python generar_clave.py "Nombre del tecnico" 365
+python admin/generar_clave.py "Nombre del tecnico" 365
 ```
 
 La clave queda en `claves_activacion/{clave}` y se canjea desde *Modo técnico*.

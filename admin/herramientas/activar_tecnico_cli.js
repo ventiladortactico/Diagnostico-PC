@@ -7,8 +7,8 @@
  *
  * Uso:
  *
- *     node herramientas/activar_tecnico_cli.js prueba@email.com 30
- *     node herramientas/activar_tecnico_cli.js prueba@email.com 2027-12-31
+ *     node admin/herramientas/activar_tecnico_cli.js prueba@email.com 30
+ *     node admin/herramientas/activar_tecnico_cli.js prueba@email.com 2027-12-31
  *
  * Hace tres cosas:
  *   1. Busca la cuenta por email en Firebase Auth.
@@ -26,7 +26,7 @@ const PROJECT = 'opticheck-934d0';
 const [, , emailArg, tiempoArg] = process.argv;
 
 if (!emailArg) {
-  console.error('Uso: node herramientas/activar_tecnico_cli.js email [dias|YYYY-MM-DD]');
+  console.error('Uso: node admin/herramientas/activar_tecnico_cli.js email [dias|YYYY-MM-DD]');
   process.exit(2);
 }
 

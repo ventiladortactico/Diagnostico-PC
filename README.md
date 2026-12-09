@@ -104,23 +104,27 @@ El ejecutable queda en `dist\OptiChek.exe`. Requiere Python 3.12+.
 | `firebase_config.py` | Configuración pública de Firebase (API key web, proyecto, región) |
 | `functions/` | Cloud Functions: canje de claves, checkout y webhook de Mercado Pago |
 | `firestore.rules` | Reglas de seguridad de Firestore |
-| `generar_clave.py` | Genera claves de activación (modo automático con Blaze) |
-| `activar_licencia.py` | Activa o renueva una licencia a mano (modo manual, sin Blaze) |
-| `Hacer_Tecnico.bat` | Activa una licencia de prueba con la service account |
-| `Hacer_Tecnico_Sin_Service_Account.bat` | Activa una licencia de prueba usando Firebase CLI |
-| `herramientas/` | Script auxiliar para activar técnicos de prueba |
+| `admin/generar_clave.py` | Genera claves de activación (modo automático con Blaze) |
+| `admin/activar_licencia.py` | Activa o renueva una licencia a mano (modo manual, sin Blaze) |
+| `admin/Hacer_Tecnico.bat` | Activa una licencia de prueba con la service account |
+| `admin/Hacer_Tecnico_Sin_Service_Account.bat` | Activa una licencia de prueba usando Firebase CLI |
+| `admin/herramientas/` | Script auxiliar para activar técnicos de prueba |
+| `admin/requirements-admin.txt` | Dependencias solo para administrar licencias |
+| `docs/FIREBASE.md` | Guía de configuración y administración de Firebase |
 | `compilar.bat` | Compila el ejecutable con PyInstaller |
 | `Iniciar.bat` | Abre la app desde el código (sin compilar) |
+
+Las carpetas `admin/` y `docs/` son de uso interno y documentación. Lo que se entrega al cliente es solo `dist\OptiChek.exe` junto con `servicios\` y `config.json`.
 
 Los umbrales del diagnóstico (batería mínima, % de RAM aceptable, etc.) son constantes al inicio de `nucleo.py`, fáciles de ajustar.
 
 ## Backend (Firebase)
 
-Las cuentas y licencias usan Firebase Auth y Firestore. La guía de puesta en marcha está en [`FIREBASE.md`](FIREBASE.md).
+Las cuentas y licencias usan Firebase Auth y Firestore. La guía de puesta en marcha está en [`docs/FIREBASE.md`](docs/FIREBASE.md).
 
-La app viene en **modo manual** (`MODO_MANUAL = True` en `firebase_config.py`): no necesita Cloud Functions ni Blaze. El cliente paga por Mercado Pago y el creador activa la licencia con `activar_licencia.py`. Si más adelante activás Blaze, poné `MODO_MANUAL = False` y desplegá las funciones para volver al pago automático.
+La app viene en **modo manual** (`MODO_MANUAL = True` en `firebase_config.py`): no necesita Cloud Functions ni Blaze. El cliente paga por Mercado Pago y el creador activa la licencia con `admin/activar_licencia.py`. Si más adelante activás Blaze, poné `MODO_MANUAL = False` y desplegá las funciones para volver al pago automático.
 
-Para pruebas internas, el creador puede activar licencias gratis a cualquier cuenta con `Hacer_Tecnico.bat` o `Hacer_Tecnico_Sin_Service_Account.bat`. El procedimiento está en [`FIREBASE.md`](FIREBASE.md).
+Para pruebas internas, el creador puede activar licencias gratis a cualquier cuenta con `admin/Hacer_Tecnico.bat` o `admin/Hacer_Tecnico_Sin_Service_Account.bat`. El procedimiento está en [`docs/FIREBASE.md`](docs/FIREBASE.md).
 
 ## Privacidad
 
