@@ -6,6 +6,7 @@ from tkinter import BooleanVar, filedialog, messagebox
 
 import customtkinter as ctk
 
+import firebase_config
 import nucleo
 
 
@@ -93,6 +94,109 @@ class DialogoServicio(ctk.CTkToplevel):
         self.al_crear(sid)
 
 
+class DialogoRecomendaciones(ctk.CTkToplevel):
+    def __init__(self, master, sid, num, datos, al_guardar=None):
+        super().__init__(master)
+        self.sid = sid
+        self.num = num
+        self.datos = datos
+        self.al_guardar = al_guardar
+        self.title(f"Recomendaciones del escaneo #{num:03d}")
+        self.resizable(False, True)
+        self.transient(master)
+        self.configure(fg_color=FONDO)
+        centrar_dialogo(self, master, 660, 760)
+        self.grab_set()
+
+        ctk.CTkLabel(
+            self, text="RECOMENDACIONES DEL TECNICO",
+            font=("Segoe UI", 17, "bold"), text_color=ACENTO,
+        ).pack(pady=(20, 2))
+        ctk.CTkLabel(
+            self,
+            text=f"Escaneo #{num:03d} - {nucleo.nombre_escaneo(datos, num)}",
+            font=("Segoe UI", 11), text_color=TEXTO3,
+        ).pack()
+
+        actuales = set(nucleo.recomendaciones_manuales(datos))
+
+        automaticas = nucleo.recomendaciones_comerciales(datos)
+        if automaticas:
+            ctk.CTkLabel(
+                self, text="Diagnostico automatico (siempre se incluye en el informe)",
+                font=("Segoe UI", 12, "bold"), text_color=TEXTO, anchor="w",
+            ).pack(fill="x", padx=24, pady=(12, 4))
+            marco_auto = ctk.CTkFrame(self, fg_color=CARD, corner_radius=8)
+            marco_auto.pack(fill="x", padx=24)
+            for sev, texto in automaticas:
+                color = {"problema": ROJO, "atencion": AMBAR, "ok": VERDE, "info": GRIS}.get(sev, GRIS)
+                ctk.CTkLabel(
+                    marco_auto, text=f"•  {texto}", font=("Segoe UI", 11),
+                    text_color=color, anchor="w", justify="left", wraplength=580,
+                ).pack(anchor="w", padx=12, pady=3)
+
+        ctk.CTkLabel(
+            self, text="Sugerencias rapidas (marca las que quieras agregar)",
+            font=("Segoe UI", 12, "bold"), text_color=TEXTO, anchor="w",
+        ).pack(fill="x", padx=24, pady=(14, 4))
+        panel = ctk.CTkScrollableFrame(self, height=190, fg_color=CARD, corner_radius=8)
+        panel.pack(fill="both", expand=True, padx=24)
+        self.vars = {}
+        for texto in nucleo.RECOMENDACIONES_SUGERIDAS:
+            var = BooleanVar(value=texto in actuales)
+            self.vars[texto] = var
+            ctk.CTkCheckBox(
+                panel, text=texto, variable=var, font=("Segoe UI", 12),
+                checkbox_width=20, checkbox_height=20,
+            ).pack(anchor="w", padx=10, pady=5)
+
+        ctk.CTkLabel(
+            self, text="Otras recomendaciones (una por linea)",
+            font=("Segoe UI", 12, "bold"), text_color=TEXTO, anchor="w",
+        ).pack(fill="x", padx=24, pady=(14, 4))
+        self.txt = ctk.CTkTextbox(self, height=95, font=("Segoe UI", 12))
+        self.txt.pack(fill="x", padx=24)
+        libres = [t for t in actuales if t not in nucleo.RECOMENDACIONES_SUGERIDAS]
+        if libres:
+            self.txt.insert("1.0", "\n".join(libres))
+
+        botones = ctk.CTkFrame(self, fg_color="transparent")
+        botones.pack(fill="x", padx=24, pady=(14, 16))
+        ctk.CTkButton(
+            botones, text="Cancelar", height=36, fg_color="transparent",
+            border_width=1, border_color=BORDE, hover_color=CARD, text_color=TEXTO,
+            command=self._cerrar,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        ctk.CTkButton(
+            botones, text="Guardar recomendaciones", height=36, fg_color=ACENTO,
+            hover_color="#1d4ed8", text_color="#ffffff", font=("Segoe UI", 13, "bold"),
+            command=self._guardar,
+        ).pack(side="left", expand=True, fill="x", padx=(6, 0))
+
+    def _cerrar(self):
+        try:
+            self.grab_release()
+        except Exception:
+            pass
+        self.destroy()
+
+    def _guardar(self):
+        textos = [texto for texto, var in self.vars.items() if var.get()]
+        for linea in self.txt.get("1.0", "end").splitlines():
+            linea = linea.strip()
+            if linea and linea not in textos:
+                textos.append(linea)
+        try:
+            datos = nucleo.guardar_recomendaciones_escaneo(self.sid, self.num, textos)
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
+            return
+        self.datos["Recomendaciones_Tecnico"] = datos.get("Recomendaciones_Tecnico", [])
+        self._cerrar()
+        if self.al_guardar:
+            self.al_guardar()
+
+
 class DialogoModoTecnico(ctk.CTkToplevel):
     def __init__(self, master):
         super().__init__(master)
@@ -100,13 +204,20 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         self.resizable(False, False)
         self.transient(master)
         self.configure(fg_color=FONDO)
-        centrar_dialogo(self, master, 520, 430)
+        centrar_dialogo(self, master, 520, 540)
         self.grab_set()
 
         ctk.CTkLabel(self, text="MODO TECNICO", font=("Segoe UI", 18, "bold"), text_color=ACENTO).pack(pady=(22, 2))
         ctk.CTkLabel(
             self,
-            text="Con tu cuenta de tecnico generas PDFs con tu logo y WhatsApp.\nEl creador de OptiChek te da la clave de activacion al pagar.",
+            text=(
+                "Con tu cuenta de tecnico generas PDFs con tu logo y WhatsApp.\n"
+                + (
+                    "Paga la licencia y el creador activa tu cuenta."
+                    if nucleo.modo_manual()
+                    else "El creador de OptiChek te da la clave de activacion al pagar."
+                )
+            ),
             font=("Segoe UI", 12),
             text_color=GRIS,
             justify="center",
@@ -179,8 +290,12 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         )
         ctk.CTkButton(self.cuerpo, text="Renovar suscripcion (pagar)", height=28, fg_color="transparent",
                        text_color=ACENTO, border_width=1, border_color=BORDE, command=self._pagar).pack(fill="x", pady=(0, 4))
-        ctk.CTkButton(self.cuerpo, text="Renovar por QR (escanear con celular)", height=28, fg_color="transparent",
-                       text_color=VERDE, border_width=1, border_color=BORDE, command=self._pagar_qr).pack(fill="x", pady=(0, 6))
+        if nucleo.modo_manual():
+            ctk.CTkButton(self.cuerpo, text="Ya pague, verificar", height=28, fg_color="transparent",
+                           text_color=VERDE, border_width=1, border_color=BORDE, command=self._verificar_pago).pack(fill="x", pady=(0, 6))
+        else:
+            ctk.CTkButton(self.cuerpo, text="Renovar por QR (escanear con celular)", height=28, fg_color="transparent",
+                           text_color=VERDE, border_width=1, border_color=BORDE, command=self._pagar_qr).pack(fill="x", pady=(0, 6))
 
     def _vista_login(self):
         ctk.CTkLabel(self.cuerpo, text="Ingresa con tu cuenta de tecnico", font=("Segoe UI", 14, "bold"), anchor="w").pack(fill="x", pady=(6, 2))
@@ -211,6 +326,8 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         )
         ctk.CTkButton(self.cuerpo, text="Reenviar email de verificacion", height=28,
                       fg_color="transparent", text_color=GRIS, command=self._reenviar).pack(fill="x", pady=(6, 0))
+        ctk.CTkButton(self.cuerpo, text="Olvide mi contrasena", height=28,
+                      fg_color="transparent", text_color=GRIS, command=self._recuperar).pack(fill="x", pady=(2, 0))
         self.bind("<Return>", lambda e: self._ingresar())
 
     def _vista_sin_suscripcion(self, estado):
@@ -223,34 +340,75 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             text_color=TEXTO,
             anchor="w",
         ).pack(fill="x", pady=(6, 2))
-        if vencido:
-            msj = f"Tu suscripcion vencio el {vencido['vence']}. Ingresa una clave de activacion nueva para renovarla."
-        else:
-            msj = "Tu cuenta esta registrada, pero todavia no tiene una suscripcion activa. Canjea la clave que te dio el creador de OptiChek."
-        ctk.CTkLabel(self.cuerpo, text=msj, font=("Segoe UI", 12), text_color=ROJO if vencido else GRIS, justify="left", wraplength=440).pack(
-            fill="x", pady=(6, 2)
-        )
 
-        ctk.CTkLabel(self.cuerpo, text="Clave de activacion", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(10, 2))
-        self.ent_clave = ctk.CTkEntry(self.cuerpo, height=32, placeholder_text="XXXXXX-XXXX-XXXX")
-        self.ent_clave.pack(fill="x")
+        manual = nucleo.modo_manual()
+        if manual:
+            if vencido:
+                msj = f"Tu licencia vencio el {vencido['vence']}. Podes renovarla pagando de nuevo."
+            else:
+                msj = "Tu cuenta esta registrada, pero todavia no tiene una licencia activa."
+            ctk.CTkLabel(
+                self.cuerpo, text=msj, font=("Segoe UI", 12),
+                text_color=ROJO if vencido else GRIS, justify="left", wraplength=440,
+            ).pack(fill="x", pady=(6, 2))
+
+            ctk.CTkLabel(
+                self.cuerpo, text=f"Licencia anual: {firebase_config.PRECIO_TEXTO}",
+                font=("Segoe UI", 15, "bold"), text_color=ACENTO, anchor="w",
+            ).pack(fill="x", pady=(10, 2))
+            ctk.CTkLabel(
+                self.cuerpo,
+                text=(
+                    "1) Paga con el boton de abajo.\n"
+                    "2) Envia tu email de cuenta al creador:\n"
+                    f"{firebase_config.CONTACTO_EMAIL}\n"
+                    "3) Cuando te confirme, presiona 'Ya pague, verificar'."
+                ),
+                font=("Segoe UI", 12), text_color=GRIS, justify="left", wraplength=440,
+            ).pack(fill="x", pady=(2, 4))
+            ctk.CTkLabel(
+                self.cuerpo, text=estado["email"], font=("Segoe UI", 13, "bold"),
+                text_color=TEXTO, anchor="w",
+            ).pack(fill="x")
+            ctk.CTkButton(
+                self.cuerpo, text="Copiar mi email", height=28,
+                fg_color="transparent", text_color=GRIS, command=self._copiar_email,
+            ).pack(fill="x", pady=(2, 6))
+            ctk.CTkButton(
+                self.cuerpo, text="Pagar licencia (Mercado Pago)", height=38,
+                font=("Segoe UI", 14, "bold"), fg_color=ACENTO,
+                command=self._pagar,
+            ).pack(fill="x", pady=(2, 6))
+        else:
+            if vencido:
+                msj = f"Tu suscripcion vencio el {vencido['vence']}. Ingresa una clave de activacion nueva para renovarla."
+            else:
+                msj = "Tu cuenta esta registrada, pero todavia no tiene una suscripcion activa. Canjea la clave que te dio el creador de OptiChek."
+            ctk.CTkLabel(
+                self.cuerpo, text=msj, font=("Segoe UI", 12),
+                text_color=ROJO if vencido else GRIS, justify="left", wraplength=440,
+            ).pack(fill="x", pady=(6, 2))
+
+            ctk.CTkLabel(self.cuerpo, text="Clave de activacion", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(10, 2))
+            self.ent_clave = ctk.CTkEntry(self.cuerpo, height=32, placeholder_text="XXXXXX-XXXX-XXXX")
+            self.ent_clave.pack(fill="x")
+            ctk.CTkButton(
+                self.cuerpo,
+                text="Canjear clave",
+                height=38,
+                font=("Segoe UI", 14, "bold"),
+                command=self._canjear,
+            ).pack(fill="x", pady=(10, 6))
+            ctk.CTkButton(self.cuerpo, text="Pagar con tarjeta (Mercado Pago)", height=34,
+                          fg_color="transparent", border_width=1, border_color=ACENTO,
+                          text_color=ACENTO, command=self._pagar).pack(fill="x", pady=(0, 4))
+            ctk.CTkButton(self.cuerpo, text="Pagar por QR (escanear con celular)", height=34,
+                          fg_color="transparent", border_width=1, border_color=VERDE,
+                          text_color=VERDE, command=self._pagar_qr).pack(fill="x", pady=(0, 4))
 
         self.lbl_error = ctk.CTkLabel(self.cuerpo, text="", font=("Segoe UI", 12), text_color=ROJO, justify="left", wraplength=440)
         self.lbl_error.pack(pady=(8, 0))
 
-        ctk.CTkButton(
-            self.cuerpo,
-            text="Canjear clave",
-            height=38,
-            font=("Segoe UI", 14, "bold"),
-            command=self._canjear,
-        ).pack(fill="x", pady=(10, 6))
-        ctk.CTkButton(self.cuerpo, text="Pagar con tarjeta (Mercado Pago)", height=34,
-                      fg_color="transparent", border_width=1, border_color=ACENTO,
-                      text_color=ACENTO, command=self._pagar).pack(fill="x", pady=(0, 4))
-        ctk.CTkButton(self.cuerpo, text="Pagar por QR (escanear con celular)", height=34,
-                      fg_color="transparent", border_width=1, border_color=VERDE,
-                      text_color=VERDE, command=self._pagar_qr).pack(fill="x", pady=(0, 4))
         botones_fin = ctk.CTkFrame(self.cuerpo, fg_color="transparent")
         botones_fin.pack(fill="x", pady=(0, 4))
         ctk.CTkButton(botones_fin, text="Ya pague, verificar", height=30,
@@ -259,7 +417,19 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         ctk.CTkButton(botones_fin, text="Cerrar sesion", height=30,
                       fg_color="transparent", border_width=1, border_color=BORDE,
                       text_color=ROJO, command=self._cerrar).pack(side="left", expand=True, fill="x", padx=(6, 0))
-        self.bind("<Return>", lambda e: self._canjear())
+        self.bind("<Return>", lambda e: self._verificar_pago() if manual else self._canjear())
+
+    def _copiar_email(self):
+        email = nucleo._estado_cuenta().get("email", "")
+        if not email:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(email)
+        self.update()
+        self.lbl_error.configure(
+            text="Email copiado. Envialo al creador para que active tu licencia.",
+            text_color=VERDE,
+        )
 
     def _elegir_logo(self):
         ruta = filedialog.askopenfilename(
@@ -285,6 +455,8 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         self.master._actualizar_titulo()
         if perfil.get("vence"):
             self.lbl_error.configure(text="Sesion iniciada. Tu suscripcion esta activa.")
+        elif nucleo.modo_manual():
+            self.lbl_error.configure(text="Sesion iniciada. Paga la licencia para activar el modo tecnico.")
         else:
             self.lbl_error.configure(text="Sesion iniciada. Ingresa tu clave de activacion.")
 
@@ -303,7 +475,11 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self._renovar()
             self.master._actualizar_titulo()
             self.lbl_error.configure(
-                text="Cuenta creada. Paga o canjea tu clave de activacion para desbloquear el modo tecnico.",
+                text=(
+                    "Cuenta creada. Paga la licencia para desbloquear el modo tecnico."
+                    if nucleo.modo_manual()
+                    else "Cuenta creada. Paga o canjea tu clave de activacion para desbloquear el modo tecnico."
+                ),
                 text_color=VERDE,
             )
         else:
@@ -316,12 +492,24 @@ class DialogoModoTecnico(ctk.CTkToplevel):
     def _reenviar(self):
         email = self.ent_email.get().strip()
         try:
-            nucleo.reenviar_verificacion(email)
+            nucleo.reenviar_verificacion(email, self.ent_pass.get())
         except Exception as e:
             self.lbl_error.configure(text=str(e), text_color=ROJO)
             return
         self.lbl_error.configure(
             text="Email de verificacion enviado. Revisa tu casilla (y el spam).", text_color=VERDE
+        )
+
+    def _recuperar(self):
+        email = self.ent_email.get().strip()
+        try:
+            nucleo.recuperar_cuenta(email)
+        except Exception as e:
+            self.lbl_error.configure(text=str(e), text_color=ROJO)
+            return
+        self.lbl_error.configure(
+            text="Te enviamos un email para restablecer la contrasena. Revisa tu casilla y el spam.",
+            text_color=VERDE,
         )
 
     def _canjear(self):
@@ -349,23 +537,41 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         import webbrowser
 
         webbrowser.open(url)
-        self.lbl_error.configure(
-            text="Se abrio la pagina de Mercado Pago para pagar. Cuando termines, presiona 'Ya pague, verificar'.",
-            text_color=VERDE,
-        )
+        if nucleo.modo_manual():
+            email = nucleo._estado_cuenta().get("email", "")
+            self.lbl_error.configure(
+                text=(
+                    "Se abrio Mercado Pago. Despues de pagar, envia tu email "
+                    f"({email}) a {firebase_config.CONTACTO_EMAIL} y presiona "
+                    "'Ya pague, verificar'."
+                ),
+                text_color=VERDE,
+            )
+        else:
+            self.lbl_error.configure(
+                text="Se abrio la pagina de Mercado Pago para pagar. Cuando termines, presiona 'Ya pague, verificar'.",
+                text_color=VERDE,
+            )
 
     def _pagar_qr(self):
         self.lbl_error.configure(text="Generando QR de pago...", text_color=TEXTO2)
         self.update_idletasks()
         try:
-            qr_data = nucleo.url_pago_qr()
+            qr_data, precio = nucleo.url_pago_qr()
         except Exception as e:
             self.lbl_error.configure(text=str(e), text_color=ROJO)
             return
-        import qrcode
-        from PIL import ImageTk
-        img = qrcode.make(qr_data, box_size=6, border=2)
-        tk_img = ImageTk.PhotoImage(img)
+        try:
+            import qrcode
+            from PIL import ImageTk
+            img = qrcode.make(qr_data, box_size=6, border=2)
+            tk_img = ImageTk.PhotoImage(img)
+        except Exception:
+            self.lbl_error.configure(
+                text="Falta la libreria del QR. Instala con: pip install qrcode[pil]",
+                text_color=ROJO,
+            )
+            return
         dlg = ctk.CTkToplevel(self)
         dlg.title("Pagar por QR")
         dlg.configure(fg_color=FONDO)
@@ -377,14 +583,20 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         my = self.winfo_rooty()
         mw = self.winfo_width()
         mh = self.winfo_height()
-        w, h = 380, 440
+        w, h = 380, 480
         dlg.geometry(f"{w}x{h}+{max(10, mx + (mw - w) // 2)}+{max(10, my + (mh - h) // 2)}")
         ctk.CTkLabel(dlg, text="Escanea este QR con tu app de Mercado Pago", font=("Segoe UI", 15, "bold"), text_color=TEXTO).pack(pady=(18, 4))
         ctk.CTkLabel(dlg, text="Abri Mercado Pago en tu celular, tocá\n'Pagar' y escaneá el codigo.", font=("Segoe UI", 12), text_color=GRIS, justify="center").pack()
         lbl_img = ctk.CTkLabel(dlg, image=tk_img, text="")
         lbl_img._tk_img = tk_img
         lbl_img.pack(pady=10)
-        ctk.CTkLabel(dlg, text="Monto: $" + str(nucleo.leer_config().get("cuenta_vence", "")) or "$25.000",
+        monto = ""
+        try:
+            if precio is not None and float(precio) > 0:
+                monto = "$" + f"{float(precio):,.0f}".replace(",", ".")
+        except (TypeError, ValueError):
+            monto = ""
+        ctk.CTkLabel(dlg, text=("Monto: " + monto) if monto else "Licencia OptiChek - 1 anio",
                       font=("Segoe UI", 13, "bold"), text_color=ACENTO).pack()
         ctk.CTkLabel(dlg, text="Valido 30 minutos", font=("Segoe UI", 11), text_color=TEXTO3).pack(pady=(2, 8))
         ctk.CTkButton(dlg, text="Cerrar", height=34, fg_color="transparent", border_width=1, border_color=BORDE,
@@ -402,7 +614,15 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         if nucleo.tecnico_licenciado():
             self._renovar()
             self.master._actualizar_titulo()
-            self.lbl_error.configure(text="Pago confirmado. Modo tecnico activo.", text_color=VERDE)
+            self.lbl_error.configure(text="Licencia activa. Modo tecnico habilitado.", text_color=VERDE)
+        elif nucleo.modo_manual():
+            self.lbl_error.configure(
+                text=(
+                    "Todavia no esta activada. Envia tu email al creador y volve a "
+                    "intentar cuando te confirme la activacion."
+                ),
+                text_color=TEXTO2,
+            )
         else:
             self.lbl_error.configure(
                 text="Todavia no se confirma el pago. Espera unos segundos y volve a intentar.", text_color=TEXTO2
@@ -990,6 +1210,14 @@ class App(ctk.CTk):
         except Exception:
             pass
 
+    def _traer_al_frente(self):
+        try:
+            self.deiconify()
+            self.lift()
+            self.focus_force()
+        except Exception:
+            pass
+
     def _progreso(self, texto):
         self._ui(lambda: self.lbl_progreso.configure(text=texto))
 
@@ -1149,6 +1377,21 @@ class App(ctk.CTk):
 
         ctk.CTkButton(
             fila,
+            text="Sugerencias",
+            width=90,
+            height=30,
+            corner_radius=8,
+            fg_color="transparent",
+            border_width=1,
+            border_color=BORDE,
+            hover_color=CARD,
+            text_color=TEXTO,
+            font=("Segoe UI", 11),
+            command=lambda it=item: self._abrir_recomendaciones(it),
+        ).pack(side="right", padx=(0, 8), pady=9)
+
+        ctk.CTkButton(
+            fila,
             text="PDF",
             width=52,
             height=30,
@@ -1195,12 +1438,16 @@ class App(ctk.CTk):
 
     def iniciar_escaneo(self):
         if self.ocupado:
+            self._estado("Espera a que termine la tarea actual para escanear de nuevo.", AMBAR)
             return
         if not self.servicio_activo:
+            self._estado("Primero crea un servicio para asociar los escaneos.", AMBAR)
+            self._traer_al_frente()
             messagebox.showinfo("Sin servicio", "Primero crea un servicio para asociar los escaneos.")
             self._dialogo_nuevo_servicio()
             return
         if not nucleo.es_admin():
+            self._traer_al_frente()
             seguir = messagebox.askyesno(
                 "Sin permisos de administrador",
                 "No se estan ejecutando permisos de administrador:\n"
@@ -1229,8 +1476,10 @@ class App(ctk.CTk):
 
     def _iniciar_limpieza(self):
         if self.ocupado:
+            self._estado("Espera a que termine la tarea actual para limpiar temporales.", AMBAR)
             return
         if not nucleo.es_admin():
+            self._traer_al_frente()
             seguir = messagebox.askyesno(
                 "Sin permisos de administrador",
                 "La limpieza de temporales del sistema requiere administrador.\n"
@@ -1310,22 +1559,54 @@ class App(ctk.CTk):
 
     def _reparar(self, accion, titulo):
         if self.ocupado:
+            self._estado(f"Espera a que termine la tarea actual para ejecutar {titulo}.", AMBAR)
             return
         if not nucleo.tecnico_licenciado():
+            self._estado(f"{titulo}: necesitas iniciar sesion como tecnico licenciado.", AMBAR)
+            self._traer_al_frente()
             messagebox.showinfo("Modo tecnico", "La seccion de reparacion es del modo tecnico licenciado.")
             return
         if not self.servicio_activo:
+            self._estado(f"{titulo}: primero crea un servicio.", AMBAR)
+            self._traer_al_frente()
             messagebox.showinfo("Sin servicio", "Primero crea un servicio para registrar la reparacion.")
             self._dialogo_nuevo_servicio()
             return
         if not nucleo.es_admin():
+            self._estado(f"{titulo}: requiere permisos de administrador.", AMBAR)
+            self._traer_al_frente()
             messagebox.showwarning("Permisos", f"{titulo} requiere permisos de administrador.")
             return
+        self._traer_al_frente()
         if not messagebox.askyesno(
             titulo,
             f"Se ejecutara {titulo}.\nPuede tardar varios minutos y el equipo podria pedir un reinicio.\n\nContinuar?",
         ):
+            self._estado(f"{titulo}: cancelado.", AMBAR)
             return
+
+        origen = None
+        if accion == "dism":
+            self._traer_al_frente()
+            con_origen = messagebox.askyesno(
+                "DISM: origen de reparacion",
+                "Queres indicar un ISO de Windows (o un install.wim) como origen?\n\n"
+                "Elegi 'Si' si DISM fallo con 0x800f0915 o si no hay Internet.\n"
+                "Elegi 'No' para que Windows busque los archivos por Internet.",
+            )
+            if con_origen:
+                ruta = filedialog.askopenfilename(
+                    title="Elegir ISO o archivo de instalacion de Windows",
+                    filetypes=[
+                        ("Imagenes de Windows", "*.iso *.wim *.esd"),
+                        ("Todos los archivos", "*.*"),
+                    ],
+                )
+                if not ruta:
+                    self._estado("DISM cancelado: no se eligio origen.", AMBAR)
+                    return
+                origen = ruta
+
         self._set_ocupado(True)
         self._estado(f"Ejecutando {titulo}...", AMBAR)
         self.barra.set(0)
@@ -1335,11 +1616,11 @@ class App(ctk.CTk):
             self._ui(lambda: (self.barra.set(pct / 100.0),
                               self.lbl_progreso.configure(text=f"{titulo}: {pct}%")))
 
-        threading.Thread(target=self._hilo_reparar, args=(accion, titulo, _cb_pct), daemon=True).start()
+        threading.Thread(target=self._hilo_reparar, args=(accion, titulo, _cb_pct, origen), daemon=True).start()
 
-    def _hilo_reparar(self, accion, titulo, cb_pct):
+    def _hilo_reparar(self, accion, titulo, cb_pct, origen=None):
         try:
-            res = nucleo.reparar(accion, progreso=cb_pct) or {}
+            res = nucleo.reparar(accion, progreso=cb_pct, origen=origen) or {}
             ok = bool(res.get("Ok"))
             detalle = (res.get("Detalle") or res.get("Salida") or "Finalizado.")
             lineas = [l for l in detalle.splitlines() if l.strip()][-4:]
@@ -1352,8 +1633,10 @@ class App(ctk.CTk):
             except Exception:
                 pass
             self._terminar(ok, msg)
+            self._ui(lambda m=msg: messagebox.showinfo(f"{titulo} finalizado", m[:1200]))
         except Exception as e:
             self._terminar(False, f"Error en {titulo}: {e}")
+            self._ui(lambda m=f"Error en {titulo}: {e}": messagebox.showerror(f"{titulo} finalizado", m[:1200]))
         finally:
             self._ui(lambda: (self.barra.set(0), self.lbl_progreso.configure(text="")))
 
@@ -1384,6 +1667,25 @@ class App(ctk.CTk):
                 self._terminar(True, f"Comparacion {et_a} vs {et_b} lista. PDF guardado en Descargas: {os.path.basename(salida)}")
             except Exception as e:
                 self._terminar(False, f"Error al generar la comparacion: {e}")
+
+    def _abrir_recomendaciones(self, item):
+        if self.ocupado:
+            return
+        if not nucleo.tecnico_licenciado():
+            self._estado("Las recomendaciones manuales son del modo tecnico licenciado.", AMBAR)
+            messagebox.showinfo("Modo tecnico", "Inicia sesion como tecnico licenciado para editar las recomendaciones.")
+            return
+
+        def _guardado():
+            self._refrescar_historial()
+            self._estado(
+                f"Recomendaciones del escaneo #{item['num']:03d} guardadas. Genera el PDF de nuevo para incluirlas.",
+                VERDE,
+            )
+
+        DialogoRecomendaciones(
+            self, self.servicio_activo, item["num"], item["datos"], al_guardar=_guardado,
+        )
 
     def _pdf_de_item(self, item):
         if self.ocupado:

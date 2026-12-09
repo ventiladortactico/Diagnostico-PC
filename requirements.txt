@@ -1,5 +1,7 @@
 psutil
 WMI
 customtkinter
+requests
+qrcode[pil]
 pyinstaller
 pywin32

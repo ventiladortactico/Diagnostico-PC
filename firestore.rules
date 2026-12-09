@@ -1,0 +1,55 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Perfil del tecnico: solo el duenio. La licencia (vence) solo la escribe
+    // el backend con Admin SDK; el cliente no puede tocarla.
+    match /tecnicos/{uid} {
+      allow read: if isSelf(uid);
+      allow create: if isSelf(uid)
+        && request.resource.data.keys().hasOnly([
+          'email', 'nombre', 'whatsapp', 'logo_url', 'color',
+          'vence', 'estado', 'creado_en'
+        ])
+        && request.resource.data.email is string
+        && request.resource.data.nombre is string
+        && request.resource.data.vence == '';
+      allow update: if isSelf(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['nombre', 'whatsapp', 'logo_url', 'color'])
+        && request.resource.data.vence == resource.data.vence;
+      allow delete: if false;
+    }
+
+    // Control de sesion unica: una fila por tecnico.
+    match /sessions/{uid} {
+      allow read, write: if isSelf(uid);
+    }
+
+    // Historial de suscripciones: lectura propia, escritura solo del backend.
+    match /suscripciones/{doc} {
+      allow read: if signedIn() && resource.data.tecnico_id == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Datos privados del negocio: ni lectura ni escritura desde el cliente.
+    match /claves_activacion/{clave} {
+      allow read, write: if false;
+    }
+    match /pagos/{marca} {
+      allow read, write: if false;
+    }
+    match /ordenes/{orderId} {
+      allow read, write: if false;
+    }
+  }
+}

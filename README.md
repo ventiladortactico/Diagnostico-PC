@@ -14,20 +14,35 @@ Herramienta portable para técnicos de reparación de PC: escanea el estado comp
 
 ## Licencia de técnico
 
-La versión gratuita genera todos los informes. Si sos **técnico de reparación**, activá el **modo técnico** (botón *Modo técnico*) y tus PDFs pasan a llevar tu **logo y tu WhatsApp** en cada página, con el nombre del técnico en la barra de título.
+La versión gratuita genera todos los informes. Si sos **técnico de reparación**, activá el **modo técnico** (botón *Modo técnico*) y tus PDFs pasan a llevar tu **logo, nombre y WhatsApp en el encabezado de la primera página** (el pie ya no repite la línea de “Generado por OptiChek”).
 
 - Licencia de técnico (un solo pago): **$29.990**
 - Pagás acá: [https://mpago.li/2w4jF47](https://mpago.li/2w4jF47)
-- Después de pagar, recibís la clave de licencia junto con instrucciones para activarla.
+- Después de pagar, enviá tu email de cuenta al creador desde la app. Cuando la active, presioná **“Ya pagué, verificar”**.
 
 ## Qué hace
 
-- **Escaneo completo**: CPU, RAM y swap, discos físicos con S.M.A.R.T., particiones y espacio libre, programas que arrancan con Windows, temperaturas (multi-fuente: LibreHardwareMonitor → ACPI), GPU, placa madre, batería (salud real según diseño vs capacidad actual) y tiempo de encendido.
+- **Escaneo completo**: CPU, RAM (con tipo DDR3/DDR4/DDR5, formato DIMM/SODIMM y velocidad), swap, discos físicos con S.M.A.R.T., particiones y espacio libre, programas que arrancan con Windows, temperaturas (multi-fuente: LibreHardwareMonitor/OpenHardwareMonitor → ACPI → contadores de Windows → GPU NVIDIA), GPU, placa madre, batería (salud real según diseño vs capacidad actual) y tiempo de encendido.
+- **Tipo de equipo**: detecta notebook, escritorio, todo en uno o mini PC. En escritorio la batería se muestra como “No aplica” y no se generan recomendaciones de batería.
 - **Diagnóstico automático con semáforo**: cada aspecto se clasifica como 🟢 Correcto / 🟡 Atención / 🔴 Problema, con umbrales configurables en el código.
+- **Recomendaciones del técnico**: además de las que detecta el diagnóstico, podés marcar sugerencias rápidas o escribir texto libre para cada escaneo (botón *Sugerencias* en el historial). Se guardan en el escaneo y salen en el PDF.
 - **Informe PDF doble**: primera página simple para el cliente + páginas técnicas con todo el detalle. Se guarda automáticamente en la carpeta *Descargas*.
 - **Historial por servicio**: cada cliente es un servicio (`SRV-FECHA-NNN`) con su propio historial numerado de escaneos. Podés nombrar cada escaneo (ej: "Limpieza inicial") o dejar el número automático.
 - **Comparación antes/después**: elegís dos escaneos cualquiera del servicio y genera un PDF de diferencias que distingue *qué cambió* de *qué significa* (mejoró/empeoró), incluyendo evolución del diagnóstico (hallazgos resueltos, nuevos y persistentes).
-- **100% local**: los datos nunca salen de la PC. Se guardan en una carpeta `servicios\` junto al ejecutable.
+- **Escaneos locales**: los datos de los escaneos, servicios y PDFs nunca salen de la PC. Se guardan en una carpeta `servicios\` junto al ejecutable. Solo la cuenta del técnico y su licencia se validan contra el servidor (Firebase).
+- **Reparación asistida** (modo técnico): SFC, DISM y reset de red con progreso y resultado. DISM puede usar un **ISO de Windows** como origen si falla con el error `0x800f0915` (Windows no encuentra los archivos de reparación).
+
+> **Temperatura:** depende del firmware de cada equipo. La app prueba LibreHardwareMonitor/OpenHardwareMonitor (si están abiertos), ACPI, los contadores térmicos de Windows y `nvidia-smi`. Si el fabricante no expone ningún sensor, el informe lo aclara y sugiere abrir LibreHardwareMonitor antes del escaneo. No afecta al resto del diagnóstico.
+
+## Herramientas de reparación
+
+Desde la barra lateral, en modo técnico con un servicio activo:
+
+- **SFC (integridad)**: `sfc /scannow`.
+- **DISM (imagen del sistema)**: `DISM /Online /Cleanup-Image /RestoreHealth`. Puede tardar 10–30 minutos.
+- **Reset de red**: `netsh winsock reset`, `netsh int ip reset` y `ipconfig /flushdns` (puede pedir reinicio).
+
+Si DISM falla con `0x800f0915` ("No se encontró el contenido de reparación"), el equipo no tiene los archivos de reparación disponibles por Internet. Al lanzar DISM la app te ofrece elegir un **ISO de Windows** (o un `install.wim`) como origen; lo monta solo y ejecuta DISM con `/Source`. También podés probar **SFC** y, si el problema sigue, usar *Configuración → Sistema → Recuperación → Solucionar problemas con Windows Update*.
 
 ## Requisitos
 
@@ -42,6 +57,32 @@ La versión gratuita genera todos los informes. Si sos **técnico de reparación
 3. Hacé el **escaneo inicial** (queda como #001) y entregale al cliente su PDF
 4. Realizá el mantenimiento
 5. Hacé otro escaneo y usá **Comparar** → el PDF de diferencias le muestra al cliente exactamente qué cambió
+
+## Cómo ejecutarlo
+
+### Opción 1: ejecutable (recomendada)
+
+La primera vez hay que compilarlo:
+
+1. Doble clic en **`compilar.bat`**.
+2. Esperá a que termine (instala dependencias y arma el `.exe`).
+3. Abrí **`dist\OptiChek.exe`** con doble clic.
+
+Ese `.exe` es portable: podés copiarlo a un pendrive y ejecutarlo sin instalar Python. Windows va a pedir permisos de administrador (es normal: los necesita para leer S.M.A.R.T. y temperaturas).
+
+### Opción 2: desde el código
+
+Con Python 3.12+ instalado:
+
+1. Doble clic en **`Iniciar.bat`**, o
+2. Abrí una terminal en la carpeta y ejecutá:
+
+```bat
+pip install -r requirements.txt
+python diagnostico.py
+```
+
+La primera vez, si faltan dependencias, `Iniciar.bat` muestra el error. También podés instalarlas a mano con el comando de arriba.
 
 ## Compilar desde fuente
 
@@ -58,12 +99,29 @@ El ejecutable queda en `dist\OptiChek.exe`. Requiere Python 3.12+.
 
 | Archivo | Descripción |
 |---|---|
-| `nucleo.py` | Motor: escaneo (WMI/psutil), diagnóstico, historial, informes HTML/PDF |
+| `nucleo.py` | Motor: escaneo (WMI/psutil), diagnóstico, historial, informes HTML/PDF, cuentas y licencias |
 | `diagnostico.py` | Interfaz gráfica (CustomTkinter) |
+| `firebase_config.py` | Configuración pública de Firebase (API key web, proyecto, región) |
+| `functions/` | Cloud Functions: canje de claves, checkout y webhook de Mercado Pago |
+| `firestore.rules` | Reglas de seguridad de Firestore |
+| `generar_clave.py` | Genera claves de activación (modo automático con Blaze) |
+| `activar_licencia.py` | Activa o renueva una licencia a mano (modo manual, sin Blaze) |
+| `Hacer_Tecnico.bat` | Activa una licencia de prueba con la service account |
+| `Hacer_Tecnico_Sin_Service_Account.bat` | Activa una licencia de prueba usando Firebase CLI |
+| `herramientas/` | Script auxiliar para activar técnicos de prueba |
 | `compilar.bat` | Compila el ejecutable con PyInstaller |
+| `Iniciar.bat` | Abre la app desde el código (sin compilar) |
 
 Los umbrales del diagnóstico (batería mínima, % de RAM aceptable, etc.) son constantes al inicio de `nucleo.py`, fáciles de ajustar.
 
+## Backend (Firebase)
+
+Las cuentas y licencias usan Firebase Auth y Firestore. La guía de puesta en marcha está en [`FIREBASE.md`](FIREBASE.md).
+
+La app viene en **modo manual** (`MODO_MANUAL = True` en `firebase_config.py`): no necesita Cloud Functions ni Blaze. El cliente paga por Mercado Pago y el creador activa la licencia con `activar_licencia.py`. Si más adelante activás Blaze, poné `MODO_MANUAL = False` y desplegá las funciones para volver al pago automático.
+
+Para pruebas internas, el creador puede activar licencias gratis a cualquier cuenta con `Hacer_Tecnico.bat` o `Hacer_Tecnico_Sin_Service_Account.bat`. El procedimiento está en [`FIREBASE.md`](FIREBASE.md).
+
 ## Privacidad
 
-Todo se procesa y almacena localmente. La carpeta `servicios\` contiene los datos de tus clientes: no la compartas ni la subas a ningún repositorio.
+Los datos de los escaneos se procesan y almacenan localmente. La carpeta `servicios\` contiene los datos de tus clientes: no la compartas ni la subas a ningún repositorio. La cuenta del técnico (email, nombre, logo, WhatsApp) y la licencia se guardan en Firebase para poder validarlas y renovarlas.

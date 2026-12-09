@@ -5,4 +5,14 @@ dist/
 servicios/
 /config.json
 *.log
-supabase/.temp/
+
+# Firebase / backend
+functions/node_modules/
+functions/lib/
+functions/.env
+functions/.env.*
+!.env.example
+*service-account*.json
+*adminsdk*.json
+firebase-debug.log
+.firebase/

@@ -4,7 +4,6 @@ import sys
 import json
 import glob
 import html
-import hmac
 import base64
 import shutil
 import socket
@@ -19,6 +18,8 @@ import unicodedata
 import time
 import requests
 from datetime import datetime, timedelta
+
+import firebase_config
 
 try:
     import psutil
@@ -45,8 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.23"
-TECNICO_SECRETO = "OptiChek-lic-2026#T3c"
+VERSION = "3.27"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -112,23 +112,72 @@ def leer_config():
         return {}
 
 
-def _norm_tecnico(nombre):
-    return "".join((nombre or "").upper().split())
+class _SinRed(ValueError):
+    """El servidor no respondio (internet caido, timeout, DNS)."""
 
 
-def _clave_tecnico_esperada(nombre):
-    d = hmac.new(TECNICO_SECRETO.encode(), _norm_tecnico(nombre).encode(), hashlib.sha256).hexdigest().upper()
-    return d[:12]
+def _bundle_ca():
+    """Copia el bundle de certificados a una carpeta que la limpieza no borra.
 
-
-def generar_clave_tecnico(nombre):
+    Dentro del .exe, certifi se descomprime en una carpeta temporal _MEI*.
+    Si se limpian los temporales con la app abierta, esa carpeta desaparece y
+    toda conexion falla con "Could not find a suitable TLS CA certificate
+    bundle". Guardamos una copia estable en %LOCALAPPDATA%\\OptiChek.
     """
-    Clave de activacion para la version con cuenta (Supabase).
-    El creador la inserta en la tabla claves_activacion con generar_clave.py;
-    aqui se genera un valor aleatorio con el mismo formato XXXXXX-XXXX-XXXX.
-    """
-    d = hashlib.sha256(os.urandom(16)).hexdigest().upper()
-    return f"{d[:6]}-{d[6:10]}-{d[10:14]}"
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    carpeta = os.path.join(base, "OptiChek")
+    destino = os.path.join(carpeta, "cacert.pem")
+    try:
+        if os.path.exists(destino) and os.path.getsize(destino) > 1024:
+            return destino
+    except OSError:
+        pass
+
+    candidatos = []
+    pkg = getattr(sys, "_MEIPASS", None)
+    if pkg:
+        candidatos.append(os.path.join(pkg, "certifi", "cacert.pem"))
+    try:
+        import certifi
+        candidatos.append(certifi.where())
+    except Exception:
+        pass
+    candidatos.append(os.path.join(base_dir(), "certifi", "cacert.pem"))
+
+    for origen in candidatos:
+        try:
+            if origen and os.path.exists(origen) and os.path.getsize(origen) > 1024:
+                os.makedirs(carpeta, exist_ok=True)
+                shutil.copyfile(origen, destino)
+                return destino
+        except OSError:
+            continue
+    return None
+
+
+_CA_BUNDLE = _bundle_ca()
+if _CA_BUNDLE:
+    os.environ.setdefault("REQUESTS_CA_BUNDLE", _CA_BUNDLE)
+    os.environ.setdefault("SSL_CERT_FILE", _CA_BUNDLE)
+    os.environ.setdefault("CURL_CA_BUNDLE", _CA_BUNDLE)
+
+
+def _ca_verify():
+    """Devuelve una ruta valida al bundle de CA, reparandolo si lo borraron."""
+    global _CA_BUNDLE
+    if _CA_BUNDLE:
+        try:
+            if os.path.exists(_CA_BUNDLE) and os.path.getsize(_CA_BUNDLE) > 1024:
+                return _CA_BUNDLE
+        except OSError:
+            pass
+    ruta = _bundle_ca()
+    if ruta:
+        _CA_BUNDLE = ruta
+        os.environ["REQUESTS_CA_BUNDLE"] = ruta
+        os.environ["SSL_CERT_FILE"] = ruta
+        return ruta
+    return True
 
 
 def _parse_fecha(s):
@@ -141,8 +190,9 @@ def _parse_fecha(s):
     return None
 
 
-SUPABASE_URL = "https://zvalnpvidqxrcqdpdmfh.supabase.co"
-SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp2YWxucHZpZHF4cmNxZHBkbWZoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwOTk4MjMsImV4cCI6MjEwMzY3NTgyM30.0BqoZGbkfyDB5zT93rtU-ZFjhyOU7WXXCMuXzTr5ATQ"
+FIREBASE_API_KEY = firebase_config.API_KEY
+FIREBASE_PROJECT_ID = firebase_config.PROJECT_ID
+FIREBASE_REGION = firebase_config.REGION
 VALIDAR_CADA_SEG = 300
 _CUENTA_CLAVES = (
     "email",
@@ -185,40 +235,78 @@ def _guardar_cuenta(actualizar):
     escribir_config(cfg)
 
 
-def _sb_error(resp):
+def _fb_config():
+    if not firebase_config.configurado():
+        raise ValueError(
+            "Firebase no esta configurado. Completa firebase_config.py "
+            "o define OPTICHEK_FIREBASE_API_KEY y OPTICHEK_FIREBASE_PROJECT_ID."
+        )
+
+
+def _fb_error(resp):
     try:
         datos = resp.json()
     except Exception:
         datos = {}
-    codigo = str(datos.get("code") or "").upper()
-    msg = str(datos.get("message") or "").lower()
-    err = str(datos.get("error_code") or "").lower()
-    if "email_not_confirmed" in codigo.lower() or "email_not_confirmed" in err or "not confirmed" in msg:
-        return "Tu email todavia no esta confirmado. Revisa tu casilla (y el spam) y volve a ingresar o reenvia la verificacion."
-    if codigo == "CLAVE_INVALIDA_O_USADA":
-        return "La clave de activacion no existe o ya fue usada."
-    if codigo == "NO_AUTENTICADO":
-        return "Sesion no valida. Volve a iniciar sesion."
+    err = datos.get("error")
+    if isinstance(err, dict):
+        mensaje = str(err.get("message") or "")
+    else:
+        mensaje = str(err or datos.get("message") or "")
+    codigo = mensaje.split(":", 1)[0].strip().upper()
+    comunes = {
+        "EMAIL_EXISTS": "Ya existe una cuenta con ese email.",
+        "EMAIL_NOT_FOUND": "Email o contrasena incorrectos.",
+        "INVALID_PASSWORD": "Email o contrasena incorrectos.",
+        "INVALID_LOGIN_CREDENTIALS": "Email o contrasena incorrectos.",
+        "INVALID_EMAIL": "Ingresa un email valido.",
+        "MISSING_PASSWORD": "Ingresa tu contrasena.",
+        "WEAK_PASSWORD": "La contrasena debe tener al menos 6 caracteres.",
+        "USER_DISABLED": "Esta cuenta esta deshabilitada.",
+        "TOO_MANY_ATTEMPTS_TRY_LATER": "Demasiados intentos. Espera unos minutos y volve a probar.",
+        "INVALID_REFRESH_TOKEN": "Tu sesion vencio. Volve a iniciar sesion.",
+        "INVALID_GRANT": "Tu sesion vencio. Volve a iniciar sesion.",
+        "TOKEN_EXPIRED": "Tu sesion vencio. Volve a iniciar sesion.",
+        "USER_NOT_FOUND": "Tu sesion ya no es valida. Volve a iniciar sesion.",
+        "OPERATION_NOT_ALLOWED": "El acceso con email y contrasena no esta habilitado en Firebase.",
+        "UNAUTHORIZED": "Sesion no valida. Volve a iniciar sesion.",
+        "NO_AUTENTICADO": "Sesion no valida. Volve a iniciar sesion.",
+        "AUTH_REQUERIDA": "Sesion no valida. Volve a iniciar sesion.",
+        "CLAVE_INVALIDA_O_USADA": "La clave de activacion no existe o ya fue usada.",
+        "CLAVE_REQUERIDA": "Ingresa la clave de activacion.",
+        "PRICE_NO_CONFIGURADO": "El pago no esta configurado en el servidor.",
+        "POS_NO_CONFIGURADO": "El pago por QR no esta configurado en el servidor.",
+        "MP_ERROR": "Mercado Pago rechazo la operacion. Intenta de nuevo en unos minutos.",
+        "DB_ERROR": "No se pudo guardar la licencia. Intenta de nuevo.",
+        "TECNICO_NO_EXISTE": "Tu cuenta no esta registrada. Volve a iniciar sesion.",
+    }
+    if codigo in comunes:
+        return comunes[codigo]
     if resp.status_code == 401:
-        return "Email o contrasena incorrectos, o cuenta sin confirmar."
-    if resp.status_code == 422 and datos.get("message"):
-        return str(datos["message"])
-    msj = datos.get("error_description") or datos.get("message") or datos.get("msg") or datos.get("error")
-    if msj:
-        return str(msj)
+        return "Sesion no valida. Volve a iniciar sesion."
+    if resp.status_code == 403:
+        return "No tenes permiso para hacer esa operacion."
+    if resp.status_code == 404:
+        return "El servidor de licencias no esta disponible. Avisa al creador de OptiChek."
+    if mensaje:
+        return mensaje
     return "Error del servidor OptiChek (HTTP " + str(resp.status_code) + ")."
 
 
-def _sb_json(method, ruta, token, cuerpo=None, params=None, timeout=20):
-    headers = {"apikey": SUPABASE_ANON, "Authorization": "Bearer " + (token or SUPABASE_ANON)}
+def _fb_json(url, method, token=None, cuerpo=None, timeout=20):
+    headers = {}
     if cuerpo is not None:
         headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = "Bearer " + token
     try:
-        resp = requests.request(method, SUPABASE_URL + ruta, headers=headers, json=cuerpo, params=params, timeout=timeout)
+        resp = requests.request(
+            method, url, headers=headers, json=cuerpo, timeout=timeout, verify=_ca_verify()
+        )
     except requests.RequestException:
-        raise ValueError("Sin conexion con el servidor de OptiChek. Revisa tu internet.")
+        raise _SinRed("Sin conexion con el servidor de OptiChek. Revisa tu internet.")
     if resp.status_code >= 400:
-        raise ValueError(_sb_error(resp))
+        raise ValueError(_fb_error(resp))
     if not resp.content:
         return {}
     try:
@@ -227,71 +315,209 @@ def _sb_json(method, ruta, token, cuerpo=None, params=None, timeout=20):
         return {}
 
 
-def _sb_perfil(access, timeout=12):
-    tec = _sb_json(
-        "GET",
-        "/rest/v1/tecnicos",
-        access,
-        params={"select": "id,nombre,whatsapp,logo_url,color", "limit": "1"},
-        timeout=timeout,
+def _fb_auth(ruta, cuerpo, timeout=20):
+    _fb_config()
+    return _fb_json(
+        f"https://identitytoolkit.googleapis.com/v1/{ruta}?key={FIREBASE_API_KEY}",
+        "POST",
+        None,
+        cuerpo,
+        timeout,
     )
-    fila_tec = {}
-    if isinstance(tec, list) and tec:
-        fila_tec = tec[0]
-    sus = _sb_json(
-        "GET",
-        "/rest/v1/suscripciones",
+
+
+def _fb_funcion(nombre, access, cuerpo=None, timeout=60):
+    _fb_config()
+    return _fb_json(
+        f"https://{FIREBASE_REGION}-{FIREBASE_PROJECT_ID}.cloudfunctions.net/{nombre}",
+        "POST",
         access,
-        params={"select": "vence,estado", "order": "vence.desc", "limit": "1"},
-        timeout=timeout,
+        cuerpo or {},
+        timeout,
     )
-    fila_sus = {}
-    if isinstance(sus, list) and sus:
-        fila_sus = sus[0]
+
+
+def _fb_usuario(access):
+    resp = _fb_auth("accounts:lookup", {"idToken": access}, timeout=15)
+    usuarios = resp.get("users") or []
+    return usuarios[0] if usuarios else {}
+
+
+def _fs_url(ruta):
+    return (
+        f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}"
+        f"/databases/(default)/documents/{ruta.lstrip('/')}"
+    )
+
+
+def _fs_campo(valor):
+    if valor is None:
+        return {"nullValue": None}
+    if isinstance(valor, bool):
+        return {"booleanValue": valor}
+    if isinstance(valor, int):
+        return {"integerValue": str(valor)}
+    if isinstance(valor, float):
+        return {"doubleValue": valor}
+    if isinstance(valor, datetime):
+        texto = valor.replace(microsecond=0).isoformat()
+        if valor.tzinfo is None:
+            texto += "Z"
+        return {"timestampValue": texto}
+    if isinstance(valor, list):
+        return {"arrayValue": {"values": [_fs_campo(v) for v in valor]}}
+    if isinstance(valor, dict):
+        return {"mapValue": {"fields": {k: _fs_campo(v) for k, v in valor.items()}}}
+    return {"stringValue": str(valor)}
+
+
+def _fs_leer(valor):
+    if "nullValue" in valor:
+        return None
+    if "booleanValue" in valor:
+        return bool(valor["booleanValue"])
+    if "integerValue" in valor:
+        return int(valor["integerValue"])
+    if "doubleValue" in valor:
+        return float(valor["doubleValue"])
+    if "timestampValue" in valor:
+        return str(valor["timestampValue"])
+    if "stringValue" in valor:
+        return str(valor["stringValue"])
+    if "arrayValue" in valor:
+        return [_fs_leer(v) for v in valor["arrayValue"].get("values", [])]
+    if "mapValue" in valor:
+        return {k: _fs_leer(v) for k, v in valor["mapValue"].get("fields", {}).items()}
+    return None
+
+
+def _fs_get(ruta, access):
+    _fb_config()
+    try:
+        resp = requests.get(
+            _fs_url(ruta),
+            headers={"Authorization": "Bearer " + access},
+            timeout=15,
+            verify=_ca_verify(),
+        )
+    except requests.RequestException:
+        raise _SinRed("Sin conexion con el servidor de OptiChek. Revisa tu internet.")
+    if resp.status_code == 404:
+        return None
+    if resp.status_code >= 400:
+        raise ValueError(_fb_error(resp))
+    try:
+        datos = resp.json()
+    except Exception:
+        return {}
+    return {k: _fs_leer(v) for k, v in (datos.get("fields") or {}).items()}
+
+
+def _fs_set(ruta, campos, access, mascara=None):
+    _fb_config()
+    params = [("updateMask.fieldPaths", k) for k in (mascara or [])]
+    try:
+        resp = requests.patch(
+            _fs_url(ruta),
+            headers={"Authorization": "Bearer " + access, "Content-Type": "application/json"},
+            params=params,
+            json={"fields": {k: _fs_campo(v) for k, v in campos.items()}},
+            timeout=15,
+            verify=_ca_verify(),
+        )
+    except requests.RequestException:
+        raise _SinRed("Sin conexion con el servidor de OptiChek. Revisa tu internet.")
+    if resp.status_code >= 400:
+        raise ValueError(_fb_error(resp))
+    return True
+
+
+def _fs_actualizar(ruta, campos, access):
+    return _fs_set(ruta, campos, access, mascara=list(campos.keys()))
+
+
+def _perfil(access):
+    est = _estado_cuenta()
+    uid = est["tecnico_id"]
+    if not uid:
+        usuario = _fb_usuario(access)
+        if not usuario:
+            raise ValueError("Sesion no valida. Volve a iniciar sesion.")
+        uid = str(usuario.get("localId") or "")
+        _guardar_cuenta({"tecnico_id": uid})
+
+    doc = _fs_get("tecnicos/" + uid, access)
+    if doc is None:
+        doc = {
+            "email": est["email"],
+            "nombre": est["nombre"] or "Tecnico",
+            "whatsapp": "",
+            "logo_url": "",
+            "color": "#2563eb",
+            "vence": "",
+            "estado": "",
+            "creado_en": datetime.utcnow(),
+        }
+        _fs_set("tecnicos/" + uid, doc, access)
+
     return {
-        "tecnico_id": str(fila_tec.get("id") or ""),
-        "nombre": str(fila_tec.get("nombre") or "Tecnico").strip(),
-        "whatsapp": str(fila_tec.get("whatsapp") or "").strip(),
-        "logo": str(fila_tec.get("logo_url") or "").strip(),
-        "color": str(fila_tec.get("color") or "#2563eb").strip(),
-        "vence": str(fila_sus.get("vence") or "").strip(),
+        "tecnico_id": uid,
+        "nombre": str(doc.get("nombre") or "Tecnico").strip(),
+        "whatsapp": str(doc.get("whatsapp") or "").strip(),
+        "logo": str(doc.get("logo_url") or "").strip(),
+        "color": str(doc.get("color") or "#2563eb").strip(),
+        "vence": str(doc.get("vence") or "").strip(),
     }
 
 
-def _sb_accesible(access):
+def _fb_accesible(access):
     try:
-        r = requests.get(
-            SUPABASE_URL + "/auth/v1/user",
-            headers={"apikey": SUPABASE_ANON, "Authorization": "Bearer " + access},
-            timeout=10,
-        )
-        return r.status_code == 200
-    except requests.RequestException:
-        raise ValueError("Sin conexion con el servidor de OptiChek. Revisa tu internet.")
+        usuario = _fb_usuario(access)
+        if not usuario:
+            return False
+        if usuario.get("disabled"):
+            return False
+        return True
+    except _SinRed:
+        raise
+    except ValueError:
+        return False
 
 
-def _sb_refrescar(access, refresh):
+def _fb_refrescar(refresh):
     if not refresh:
         raise ValueError("No hay sesion reutilizable. Volve a iniciar sesion.")
-    resp = _sb_json(
-        "POST",
-        "/auth/v1/token",
-        None,
-        cuerpo={"refresh_token": refresh},
-        params={"grant_type": "refresh_token"},
-    )
-    tokens = {"access": resp["access_token"], "refresh": resp["refresh_token"]}
-    _guardar_cuenta({"tokens": tokens})
+    _fb_config()
+    try:
+        resp = requests.post(
+            f"https://securetoken.googleapis.com/v1/token?key={FIREBASE_API_KEY}",
+            data={"grant_type": "refresh_token", "refresh_token": refresh},
+            timeout=20,
+            verify=_ca_verify(),
+        )
+    except requests.RequestException:
+        raise _SinRed("Sin conexion con el servidor de OptiChek. Revisa tu internet.")
+    if resp.status_code >= 400:
+        raise ValueError(_fb_error(resp))
+    try:
+        resp = resp.json()
+    except Exception:
+        resp = {}
+    tokens = {"access": resp.get("id_token", ""), "refresh": resp.get("refresh_token", "")}
+    if not tokens["access"]:
+        raise ValueError("No se pudo renovar la sesion. Volve a iniciar sesion.")
+    uid = str(resp.get("user_id") or "")
+    _guardar_cuenta({"tokens": tokens, "tecnico_id": uid} if uid else {"tokens": tokens})
     return tokens["access"]
 
 
-def _sb_access_valido():
+def _fb_access_valido():
     est = _estado_cuenta()
     if not est["tokens"].get("access"):
         raise ValueError("No hay sesion iniciada.")
-    if _sb_accesible(est["tokens"]["access"]):
+    if _fb_accesible(est["tokens"]["access"]):
         return est["tokens"]["access"]
-    return _sb_refrescar(est["tokens"]["access"], est["tokens"].get("refresh"))
+    return _fb_refrescar(est["tokens"].get("refresh"))
 
 
 def _nueva_sesion():
@@ -318,40 +544,59 @@ def _validar_cuenta_silencioso():
     if not est["tokens"].get("access"):
         return True
     try:
-        access = _sb_access_valido()
+        access = _fb_access_valido()
+    except _SinRed:
+        return None
     except ValueError:
-        return True
+        # El refresh token ya no vale (cuenta borrada/deshabilitada): sesion revocada.
+        cerrar_cuenta()
+        return False
     try:
-        r = _sb_json(
-            "POST",
-            "/rest/v1/rpc/verificar_sesion",
-            access,
-            cuerpo={"p_session_id": est["session_id"]},
-            timeout=12,
-        )
-        if not r.get("activa"):
+        uid = est["tecnico_id"]
+        if not uid:
+            uid = _perfil(access)["tecnico_id"]
+            _guardar_cuenta({"tecnico_id": uid})
+        sesion = _fs_get("sessions/" + uid, access)
+        if sesion is None:
+            _fs_set(
+                "sessions/" + uid,
+                {"session_id": est["session_id"], "ultima_actividad": datetime.utcnow()},
+                access,
+            )
+        elif str(sesion.get("session_id") or "") != est["session_id"]:
+            # Otra PC inicio sesion con esta cuenta: esta sesion queda revocada.
+            cerrar_cuenta()
             return False
-        perfil = _sb_perfil(access)
+        perfil = _perfil(access)
         _guardar_cuenta({"last_net": time.time()})
         _guardar_perfil_local(perfil)
         return True
+    except _SinRed:
+        return None
     except ValueError:
         return None
 
 
 def _establecer_sesion(email, resp):
-    tokens = {"access": resp["access_token"], "refresh": resp["refresh_token"]}
+    tokens = {"access": resp["idToken"], "refresh": resp["refreshToken"]}
+    uid = str(resp.get("localId") or "")
     sesion = _nueva_sesion()
-    perfil = _sb_perfil(tokens["access"])
-    _guardar_cuenta({"email": email, "session_id": sesion, "tokens": tokens, "last_net": time.time()})
+    _guardar_cuenta(
+        {
+            "email": email,
+            "tecnico_id": uid,
+            "session_id": sesion,
+            "tokens": tokens,
+            "last_net": time.time(),
+        }
+    )
+    perfil = _perfil(tokens["access"])
     _guardar_perfil_local(perfil)
     try:
-        _sb_json(
-            "POST",
-            "/rest/v1/rpc/iniciar_sesion",
+        _fs_set(
+            "sessions/" + uid,
+            {"session_id": sesion, "ultima_actividad": datetime.utcnow()},
             tokens["access"],
-            cuerpo={"p_session_id": sesion},
-            timeout=12,
         )
     except ValueError:
         pass
@@ -362,13 +607,26 @@ def iniciar_cuenta(email, passw):
     email = (email or "").strip().lower()
     if not email or not passw:
         raise ValueError("Email y contrasena son obligatorios.")
-    resp = _sb_json(
-        "POST",
-        "/auth/v1/token",
-        None,
-        cuerpo={"email": email, "password": passw},
-        params={"grant_type": "password"},
+    resp = _fb_auth(
+        "accounts:signInWithPassword",
+        {"email": email, "password": passw, "returnSecureToken": True},
     )
+    usuario = _fb_usuario(resp.get("idToken", ""))
+    if not usuario:
+        raise ValueError("No se pudo verificar tu cuenta. Intenta de nuevo.")
+    if not usuario.get("emailVerified", False):
+        try:
+            _fb_auth(
+                "accounts:sendOobCode",
+                {"requestType": "VERIFY_EMAIL", "idToken": resp["idToken"]},
+                timeout=25,
+            )
+        except ValueError:
+            pass
+        raise ValueError(
+            "Tu email todavia no esta confirmado. Revisa tu casilla (y el spam) "
+            "y volve a ingresar o reenvia la verificacion."
+        )
     return _establecer_sesion(email, resp)
 
 
@@ -381,44 +639,98 @@ def registrar_cuenta(email, passw, nombre):
         raise ValueError("El nombre del tecnico es obligatorio.")
     if len(passw or "") < 6:
         raise ValueError("La contrasena debe tener al menos 6 caracteres.")
-    resp = _sb_json(
-        "POST",
-        "/auth/v1/signup",
-        None,
-        cuerpo={"email": email, "password": passw, "data": {"nombre": nombre}},
+
+    resp = _fb_auth(
+        "accounts:signUp",
+        {
+            "email": email,
+            "password": passw,
+            "displayName": nombre,
+            "returnSecureToken": True,
+        },
         timeout=25,
     )
-    if resp.get("access_token"):
-        return _establecer_sesion(email, resp)
+    if not resp.get("idToken"):
+        return None
+
+    uid = str(resp.get("localId") or "")
+    access = resp["idToken"]
+    try:
+        _fs_set(
+            "tecnicos/" + uid,
+            {
+                "email": email,
+                "nombre": nombre,
+                "whatsapp": "",
+                "logo_url": "",
+                "color": "#2563eb",
+                "vence": "",
+                "estado": "",
+                "creado_en": datetime.utcnow(),
+            },
+            access,
+        )
+    except ValueError:
+        # Si las reglas o la red fallan, el perfil se crea igual al primer login.
+        pass
+
+    try:
+        _fb_auth(
+            "accounts:sendOobCode",
+            {"requestType": "VERIFY_EMAIL", "idToken": access},
+            timeout=25,
+        )
+    except ValueError:
+        pass
     return None
 
 
-def reenviar_verificacion(email):
+def reenviar_verificacion(email, passw=""):
     email = (email or "").strip().lower()
     if not email or "@" not in email:
         raise ValueError("Ingresa tu email.")
-    _sb_json(
-        "POST",
-        "/auth/v1/resend",
-        None,
-        cuerpo={"type": "signup", "email": email},
+    if not passw:
+        raise ValueError("Ingresa tu contrasena para reenviar la verificacion.")
+    resp = _fb_auth(
+        "accounts:signInWithPassword",
+        {"email": email, "password": passw, "returnSecureToken": True},
+    )
+    _fb_auth(
+        "accounts:sendOobCode",
+        {"requestType": "VERIFY_EMAIL", "idToken": resp["idToken"]},
         timeout=25,
     )
 
 
+def recuperar_cuenta(email):
+    """Manda un email para definir una contrasena nueva."""
+    email = (email or "").strip().lower()
+    if not email or "@" not in email:
+        raise ValueError("Ingresa tu email.")
+    _fb_auth(
+        "accounts:sendOobCode",
+        {"requestType": "PASSWORD_RESET", "email": email},
+        timeout=25,
+    )
+
+
+def modo_manual():
+    """True si la activacion es manual (sin Cloud Functions / sin Blaze)."""
+    return bool(getattr(firebase_config, "MODO_MANUAL", False))
+
+
 def canjear_clave(clave):
+    if modo_manual():
+        raise ValueError(
+            "La activacion es manual: paga la licencia y envia tu email al creador "
+            "para que la active. Despues presiona 'Ya pague, verificar'."
+        )
     clave = (clave or "").strip()
     if not clave:
         raise ValueError("Ingresa la clave de activacion.")
-    access = _sb_access_valido()
-    _sb_json(
-        "POST",
-        "/rest/v1/rpc/canjear_clave",
-        access,
-        cuerpo={"p_clave": clave},
-        timeout=15,
-    )
-    perfil = _sb_perfil(access)
+    access = _fb_access_valido()
+    _fb_funcion("canjearClave", access, {"clave": clave}, timeout=40)
+    perfil = _perfil(access)
     _guardar_cuenta({"last_net": time.time()})
     _guardar_perfil_local(perfil)
     return perfil
@@ -428,24 +740,24 @@ def guardar_tecnico(logo="", whatsapp=""):
     est = _estado_cuenta()
     if not est["email"]:
         raise ValueError("No hay sesion iniciada.")
-    if not est["tecnico_id"]:
-        est = _estado_cuenta()
-    access = _sb_access_valido()
-    _sb_json(
-        "PATCH",
-        "/rest/v1/tecnicos",
+    access = _fb_access_valido()
+    uid = est["tecnico_id"]
+    if not uid:
+        uid = _perfil(access)["tecnico_id"]
+    _fs_actualizar(
+        "tecnicos/" + uid,
+        {"whatsapp": (whatsapp or "").strip(), "logo_url": (logo or "").strip()},
         access,
-        cuerpo={"whatsapp": (whatsapp or "").strip(), "logo_url": (logo or "").strip()},
-        params={"id": "eq." + est["tecnico_id"]},
-        timeout=12,
     )
     _guardar_cuenta({"last_net": time.time(), "logo": logo, "whatsapp": whatsapp})
 
 
 def url_pago():
-    """Crea el pago en Mercado Pago (via Edge Function) y devuelve la URL de pago."""
-    acceso = _sb_access_valido()
-    resp = _sb_json("POST", "/functions/v1/checkout/user", acceso, cuerpo={}, timeout=35)
+    """Devuelve la URL de pago. En modo manual es el link fijo de Mercado Pago."""
+    if modo_manual():
+        return firebase_config.LINK_PAGO
+    acceso = _fb_access_valido()
+    resp = _fb_funcion("checkoutUser", acceso, {})
     url = resp.get("init_point")
     if not url:
         raise ValueError("No se pudo preparar el pago (¿pago no configurado?).")
@@ -453,23 +765,24 @@ def url_pago():
 
 
 def url_pago_qr():
-    """Crea una orden QR dinamica en Mercado Pago y devuelve el qr_data para generar el QR."""
-    acceso = _sb_access_valido()
-    resp = _sb_json("POST", "/functions/v1/checkout/qr", acceso, cuerpo={}, timeout=35)
+    """Crea una orden QR dinamica en Mercado Pago y devuelve (qr_data, precio)."""
+    if modo_manual():
+        raise ValueError("El pago por QR no esta disponible en modo manual.")
+    acceso = _fb_access_valido()
+    resp = _fb_funcion("checkoutQr", acceso, {})
     qr_data = resp.get("qr_data")
     if not qr_data:
         raise ValueError("No se pudo generar el QR de pago.")
-    return qr_data
+    return qr_data, resp.get("precio")
 
 
 def estado_pago():
-    """Consulta el vence actual contra el servidor y refresca el cache local."""
-    acceso = _sb_access_valido()
-    resp = _sb_json("GET", "/functions/v1/checkout/estado", acceso, timeout=25)
-    vence = _parse_fecha(resp.get("vence") or "")
-    if vence:
-        _guardar_cuenta({"vence": resp.get("vence"), "last_net": time.time()})
-    return resp
+    """Relee el vence desde Firestore y refresca el cache local."""
+    acceso = _fb_access_valido()
+    perfil = _perfil(acceso)
+    _guardar_cuenta({"last_net": time.time()})
+    _guardar_perfil_local(perfil)
+    return {"vence": perfil["vence"], "activa": bool(perfil["vence"])}
 
 
 def cerrar_cuenta():
@@ -501,7 +814,6 @@ def tecnico_vencido():
     if not est["email"] or not est["vence"] or est["vence"] >= datetime.now().date():
         return None
     return {"nombre": est["nombre"] or "Tecnico", "vence": est["vence"].strftime("%d/%m/%Y")}
-
 
 def escribir_config(cfg):
     _guardar_json_atomico(ruta_config(), cfg)
@@ -679,6 +991,19 @@ CHECKLIST_FISICA = [
     "Carga: cargador, cable y conector",
 ]
 
+RECOMENDACIONES_SUGERIDAS = [
+    "Cambiar el disco mecanico por un SSD para mejorar la velocidad.",
+    "Ampliar la memoria RAM para trabajar con mas programas.",
+    "Reemplazar la bateria por desgaste.",
+    "Realizar limpieza interna y cambio de pasta termica.",
+    "Reinstalar el sistema operativo desde cero.",
+    "Actualizar Windows, controladores y BIOS.",
+    "Instalar o renovar el antivirus.",
+    "Hacer respaldo de los datos antes de cualquier cambio.",
+    "Revisar la fuente de alimentacion y los conectores.",
+    "Quitar programas de inicio y software innecesario.",
+]
+
 
 def _ruta_checklist(sid):
     return os.path.join(dir_raiz_servicios(), sid or "", "checklist.json")
@@ -703,6 +1028,42 @@ def cargar_checklist(sid):
         return d if isinstance(d, dict) else None
     except (IOError, json.JSONDecodeError, FileNotFoundError):
         return None
+
+
+def recomendaciones_manuales(datos):
+    if not isinstance(datos, dict):
+        return []
+    lista = datos.get("Recomendaciones_Tecnico")
+    if not isinstance(lista, list):
+        return []
+    return [str(x).strip() for x in lista if str(x).strip()]
+
+
+def guardar_recomendaciones_escaneo(sid, num, recomendaciones):
+    if not sid or not re.match(r"^SRV-\d{8}-\d{3}$", sid or ""):
+        raise ValueError("Servicio invalido.")
+    try:
+        num = int(num)
+    except (TypeError, ValueError):
+        raise ValueError("Numero de escaneo invalido.")
+    archivo = None
+    for f in glob.glob(os.path.join(dir_escaneos(sid), f"escaneo_{num:03d}_*.json")):
+        archivo = f
+        break
+    if not archivo:
+        raise ValueError(f"No se encontro el escaneo #{num:03d}.")
+    with open(archivo, "r", encoding="utf-8") as fh:
+        datos = json.load(fh)
+    if not isinstance(datos, dict):
+        raise ValueError("El archivo del escaneo no es valido.")
+    limpias = []
+    for texto in recomendaciones or []:
+        texto = str(texto).strip()
+        if texto and texto not in limpias:
+            limpias.append(texto)
+    datos["Recomendaciones_Tecnico"] = limpias
+    _guardar_json_atomico(archivo, datos)
+    return datos
 
 
 def nombre_escaneo(datos, num=None):
@@ -820,6 +1181,36 @@ def _clasificar_tipo_disco(modelo, interfaz, tipos_storage, disk_index=None):
     return "Disco"
 
 
+_CHASIS_TIPOS = {
+    3: "Escritorio", 4: "Escritorio", 5: "Escritorio", 6: "Torre", 7: "Torre",
+    8: "Portatil", 9: "Notebook", 10: "Notebook", 11: "Tablet", 12: "Docking",
+    13: "Todo en uno", 14: "Notebook", 15: "Mini PC", 16: "Mini PC",
+    17: "Escritorio", 23: "Servidor", 30: "Tablet", 31: "Convertible",
+    32: "Desmontable", 35: "Mini PC", 36: "Stick PC",
+}
+
+
+def tipo_equipo(c, bateria=None):
+    """Deduce si el equipo es notebook, escritorio, todo en uno, etc."""
+    try:
+        for enc in c.Win32_SystemEnclosure():
+            for valor in (getattr(enc, "ChassisTypes", None) or []):
+                try:
+                    tipo = _CHASIS_TIPOS.get(int(valor))
+                except (TypeError, ValueError):
+                    tipo = None
+                if tipo:
+                    return tipo
+    except Exception:
+        pass
+    if bateria is None:
+        try:
+            bateria = bool(c.Win32_Battery())
+        except Exception:
+            bateria = False
+    return "Notebook" if bateria else "Escritorio"
+
+
 def obtener_sistema(c):
     so_list = c.Win32_OperatingSystem()
     cs_list = c.Win32_ComputerSystem()
@@ -833,6 +1224,7 @@ def obtener_sistema(c):
         "Build": (getattr(so, "BuildNumber", "") or ""),
         "Fabricante": (getattr(cs, "Manufacturer", "") or "").strip() if cs else "",
         "Modelo": (getattr(cs, "Model", "") or "").strip() if cs else "",
+        "Tipo": "No detectado",
     }
 
 
@@ -849,20 +1241,85 @@ def obtener_cpu(c):
     }
 
 
+_TIPOS_MEMORIA = {
+    20: "DDR", 21: "DDR2", 22: "DDR2", 23: "DDR2", 24: "DDR3",
+    26: "DDR4", 27: "LPDDR", 28: "LPDDR2", 29: "LPDDR3",
+    30: "LPDDR4", 34: "DDR5", 35: "LPDDR5",
+}
+_FORMATOS_MEMORIA = {8: "DIMM", 12: "SODIMM", 13: "SRIMM", 21: "FB-DIMM"}
+
+
+def _tipo_memoria(m):
+    for campo in ("SMBIOSMemoryType", "MemoryType"):
+        try:
+            valor = int(getattr(m, campo, 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if valor in _TIPOS_MEMORIA:
+            return _TIPOS_MEMORIA[valor]
+    return ""
+
+
+def _formato_memoria(m):
+    try:
+        valor = int(getattr(m, "FormFactor", 0) or 0)
+    except (TypeError, ValueError):
+        return ""
+    return _FORMATOS_MEMORIA.get(valor, "")
+
+
 def obtener_ram(c):
     vm = psutil.virtual_memory()
     sw = psutil.swap_memory()
     modulos = []
+    detalle = []
+    tipos = set()
     try:
         for m in c.Win32_PhysicalMemory():
             try:
                 gb = round(int(m.Capacity) / 1024 ** 3, 1)
             except Exception:
                 gb = 0
-            vel = getattr(m, "Speed", "") or ""
-            vel_txt = f"{vel} MHz - " if vel else ""
-            fab = (getattr(m, "Manufacturer", "") or "").strip()
-            modulos.append(f"{gb} GB - {vel_txt}{fab}".rstrip(" -"))
+            velocidad = (
+                getattr(m, "ConfiguredClockSpeed", None)
+                or getattr(m, "Speed", None)
+                or ""
+            )
+            try:
+                velocidad = int(velocidad)
+            except (TypeError, ValueError):
+                velocidad = 0
+            fabricante = (getattr(m, "Manufacturer", "") or "").strip()
+            if fabricante.lower() in ("undefined", "unknown", "not specified", "default string"):
+                fabricante = ""
+            if fabricante and re.fullmatch(r"[0-9A-Fa-f]{6,}", fabricante):
+                fabricante = ""
+            parte = (getattr(m, "PartNumber", "") or "").strip()
+            ddr = _tipo_memoria(m)
+            formato = _formato_memoria(m)
+            if ddr:
+                tipos.add(ddr)
+
+            partes = [f"{gb} GB"]
+            if ddr:
+                partes.append(ddr)
+            if velocidad:
+                partes.append(f"{velocidad} MHz")
+            if formato:
+                partes.append(f"({formato})")
+            texto = " ".join(partes)
+            referencia = fabricante or parte
+            if referencia:
+                texto += " - " + referencia
+            modulos.append(texto)
+            detalle.append({
+                "Capacidad_GB": gb,
+                "Tipo": ddr,
+                "Velocidad_MHz": velocidad,
+                "Formato": formato,
+                "Fabricante": fabricante,
+                "Numero_Parte": parte,
+            })
     except Exception:
         pass
     return {
@@ -870,7 +1327,9 @@ def obtener_ram(c):
         "En_Uso_Pct": vm.percent,
         "Swap_Total_GB": round(sw.total / 1024 ** 3, 2),
         "Swap_En_Uso_Pct": sw.percent,
+        "Tipo": " / ".join(sorted(tipos)),
         "Modulos": modulos,
+        "Modulos_Detalle": detalle,
     }
 
 
@@ -997,22 +1456,41 @@ def obtener_programas_inicio(c):
     return _inicio_limpio(progs)
 
 
-def temperaturas_lhm():
+def _sensores_termicos(namespace, fuente):
     temps = []
     try:
-        cw = wmi.WMI(namespace="root\\LibreHardwareMonitor")
-        for s in getattr(cw, "LHM_Sensor", lambda: [])():
-            if (getattr(s, "SensorType", "") or "") != "Temperature":
+        cw = wmi.WMI(namespace=namespace)
+        sensores = []
+        for clase in ("Sensor", "LHM_Sensor"):
+            try:
+                sensores.extend(list(getattr(cw, clase)() or []))
+            except Exception:
+                continue
+        for s in sensores:
+            tipo = (getattr(s, "SensorType", "") or "")
+            if tipo and tipo.lower() != "temperature":
                 continue
             try:
                 val = float(s.Value)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             if -50 < val < 150:
-                temps.append({"Zona": (getattr(s, "Name", "") or "Sensor"), "Celsius": round(val, 1), "Fuente": "LibreHardwareMonitor"})
+                zona = (getattr(s, "Name", "") or getattr(s, "Identifier", "") or "Sensor").strip()
+                padre = (getattr(s, "Parent", "") or "").strip()
+                if padre and padre.lower() not in zona.lower():
+                    zona = f"{padre} - {zona}"
+                temps.append({"Zona": zona, "Celsius": round(val, 1), "Fuente": fuente})
     except Exception:
         pass
     return temps
+
+
+def temperaturas_lhm():
+    return _sensores_termicos("root\\LibreHardwareMonitor", "LibreHardwareMonitor")
+
+
+def temperaturas_ohm():
+    return _sensores_termicos("root\\OpenHardwareMonitor", "OpenHardwareMonitor")
 
 
 def temperaturas_acpi():
@@ -1032,14 +1510,99 @@ def temperaturas_acpi():
     return temps
 
 
+def temperaturas_perf():
+    script = r"""
+$r = @()
+try {
+  $zs = Get-CimInstance -Namespace root/cimv2 -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop
+  foreach ($z in $zs) {
+    $raw = $z.HighPrecisionTemperature
+    if (-not $raw) { $raw = $z.Temperature }
+    if ($raw -and [double]$raw -gt 0) {
+      $c = [math]::Round([double]$raw / 10.0 - 273.15, 1)
+      if ($c -gt -50 -and $c -lt 150) {
+        $r += [pscustomobject]@{ Zona = [string]$z.Name; Celsius = $c }
+      }
+    }
+  }
+} catch {}
+if ($r.Count -eq 1) { $r[0] | ConvertTo-Json -Compress }
+elseif ($r.Count -gt 1) { $r | ConvertTo-Json -Compress }
+else { '[]' }
+"""
+    datos = _ejecutar_ps_json(script, timeout=25)
+    if isinstance(datos, dict):
+        datos = [datos]
+    temps = []
+    for item in datos or []:
+        try:
+            cel = round(float(item.get("Celsius")), 1)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if -50 < cel < 150:
+            temps.append({
+                "Zona": str(item.get("Zona") or "Zona termica"),
+                "Celsius": cel,
+                "Fuente": "Contadores de Windows",
+            })
+    return temps
+
+
+def temperaturas_nvidia():
+    temps = []
+    exe = shutil.which("nvidia-smi") or r"C:\Windows\System32\nvidia-smi.exe"
+    if not os.path.exists(exe) and not shutil.which("nvidia-smi"):
+        return temps
+    try:
+        res = subprocess.run(
+            [exe, "--query-gpu=name,temperature.gpu", "--format=csv,noheader,nounits"],
+            timeout=12, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        for linea in (res.stdout or "").splitlines():
+            partes = [p.strip() for p in linea.split(",")]
+            if len(partes) < 2:
+                continue
+            try:
+                cel = round(float(partes[1]), 1)
+            except ValueError:
+                continue
+            if -50 < cel < 150:
+                temps.append({
+                    "Zona": "GPU " + (partes[0] or "NVIDIA"),
+                    "Celsius": cel,
+                    "Fuente": "nvidia-smi",
+                })
+    except Exception:
+        pass
+    return temps
+
+
 def obtener_temperaturas():
-    temps = temperaturas_lhm()
-    if temps:
-        return temps, "LibreHardwareMonitor"
-    temps = temperaturas_acpi()
-    if temps:
-        return temps, "ACPI"
-    return [], None
+    fuentes = []
+    temps = []
+    vistos = set()
+    for funcion, nombre in (
+        (temperaturas_lhm, "LibreHardwareMonitor"),
+        (temperaturas_ohm, "OpenHardwareMonitor"),
+        (temperaturas_acpi, "ACPI"),
+        (temperaturas_perf, "Contadores de Windows"),
+        (temperaturas_nvidia, "nvidia-smi"),
+    ):
+        try:
+            encontrados = funcion()
+        except Exception:
+            encontrados = []
+        if not encontrados:
+            continue
+        fuentes.append(nombre)
+        for t in encontrados:
+            clave = ((t.get("Zona") or "").lower(), round(float(t.get("Celsius") or 0)))
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            temps.append(t)
+    return temps, (" + ".join(fuentes) if fuentes else None)
 
 
 def obtener_gpu(c):
@@ -1354,7 +1917,9 @@ $destinos = @(
 )
 foreach ($ruta in $destinos) {
   if (-not (Test-Path -LiteralPath $ruta)) { continue }
-  Get-ChildItem -LiteralPath $ruta -Force -ErrorAction SilentlyContinue | ForEach-Object {
+  Get-ChildItem -LiteralPath $ruta -Force -ErrorAction SilentlyContinue |
+  Where-Object { $_.Name -notlike '_MEI*' -and $_.Name -ne 'OptiChek' } |
+  ForEach-Object {
     $tam = 0.0
     if ($_.PSIsContainer) {
       $s = (Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
@@ -1497,12 +2062,95 @@ def reparacion_sfc(progreso=None):
     return {"Ok": ok, "Detalle": detalle, "Codigo": res.get("Codigo")}
 
 
-def reparacion_dism(progreso=None):
-    res = _comando_directo(_sist32("Dism.exe"), ["/Online", "/Cleanup-Image", "/RestoreHealth"], progreso=progreso)
+def _ps_texto(valor):
+    return "'" + str(valor or "").replace("'", "''") + "'"
+
+
+def _montar_iso(ruta_iso):
+    """Monta un ISO y devuelve (letra_de_unidad, lo_montamos_nosotros)."""
+    script = (
+        "$ErrorActionPreference = 'Stop'\n"
+        f"$ruta = {_ps_texto(ruta_iso)}\n"
+        "$img = Get-DiskImage -ImagePath $ruta -ErrorAction SilentlyContinue\n"
+        "$propio = $false\n"
+        "if (-not $img -or -not $img.Attached) {\n"
+        "  $img = Mount-DiskImage -ImagePath $ruta -PassThru -ErrorAction Stop\n"
+        "  $propio = $true\n"
+        "}\n"
+        "$vol = $null\n"
+        "for ($i = 0; $i -lt 30; $i++) {\n"
+        "  $vol = $img | Get-Volume -ErrorAction SilentlyContinue\n"
+        "  if ($vol -and $vol.DriveLetter) { break }\n"
+        "  Start-Sleep -Milliseconds 300\n"
+        "}\n"
+        "[pscustomobject]@{ Letra = [string]$vol.DriveLetter; Propio = $propio } | ConvertTo-Json -Compress\n"
+    )
+    res = _ejecutar_ps_json(script, timeout=120) or {}
+    letra = str(res.get("Letra") or "").strip().rstrip("\\").rstrip(":")
+    return (letra[:1].upper(), bool(res.get("Propio")))
+
+
+def _desmontar_iso(ruta_iso):
+    script = f"Dismount-DiskImage -ImagePath {_ps_texto(ruta_iso)} -ErrorAction SilentlyContinue | Out-Null"
+    _ejecutar_ps_json("$null = " + script, timeout=60)
+
+
+def _dism_origen(origen):
+    """Traduce el origen elegido a la ruta que entiende DISM."""
+    ruta = str(origen or "").strip().strip('"')
+    if not ruta:
+        return (None, None)
+    bajo = ruta.lower()
+    if bajo.endswith(".iso"):
+        letra, propio = _montar_iso(ruta)
+        if not letra:
+            raise ValueError(
+                "No se pudo montar el ISO. Proba abrirlo con doble clic en el Explorador "
+                "y elegi la unidad como origen."
+            )
+        carpeta = letra + ":\\sources"
+        wim = os.path.join(carpeta, "install.wim")
+        esd = os.path.join(carpeta, "install.esd")
+        if os.path.isfile(wim):
+            fuente = carpeta
+        elif os.path.isfile(esd):
+            fuente = "ESD:" + esd + ":1"
+        elif os.path.isdir(carpeta):
+            fuente = carpeta
+        else:
+            fuente = letra + ":\\"
+        return (fuente, ruta if propio else None)
+    if bajo.endswith(".esd"):
+        return ("ESD:" + ruta + ":1", None)
+    if bajo.endswith(".wim"):
+        return (ruta + ":1", None)
+    return (ruta, None)
+
+
+def reparacion_dism(progreso=None, origen=None):
+    fuente = None
+    iso_montado = None
+    try:
+        fuente, iso_montado = _dism_origen(origen)
+        args = ["/Online", "/Cleanup-Image", "/RestoreHealth"]
+        if fuente:
+            args += ["/Source:" + fuente, "/LimitAccess"]
+        res = _comando_directo(_sist32("Dism.exe"), args, progreso=progreso)
+    except ValueError as e:
+        return {"Ok": False, "Detalle": str(e), "Codigo": None}
+    finally:
+        if iso_montado:
+            _desmontar_iso(iso_montado)
     b = " ".join((res.get("Salida") or "").lower().split())
     if "permisos elevados" in b or ("elevated" in b and "requir" in b):
         detalle = "DISM requiere permisos de administrador."
         ok = False
+    elif "0x800f0915" in b:
+        ok = False
+        detalle = (
+            "Windows no encontro los archivos de reparacion (0x800f0915). "
+            "Revisa el acceso a Internet o volve a intentar eligiendo un ISO de Windows como origen."
+        )
     elif not res.get("Salida"):
         ok = True
         detalle = "DISM finalizo sin informacion adicional."
@@ -1515,7 +2163,10 @@ def reparacion_dism(progreso=None):
     else:
         ok = res.get("Codigo") in (0, None)
         detalle = (res.get("Salida") or "Reparacion DISM finalizada.")[-600:].strip()
+    if fuente and ok:
+        detalle += " (origen: " + fuente + ")"
     return {"Ok": ok, "Detalle": detalle, "Codigo": res.get("Codigo")}
+
 
 
 def reset_red():
@@ -1532,11 +2183,11 @@ def reset_red():
     return {"Ok": bool((res or {}).get("Ok")), "Detalle": detalle, "Codigo": None}
 
 
-def reparar(accion, progreso=None):
+def reparar(accion, progreso=None, origen=None):
     if accion == "sfc":
         return reparacion_sfc(progreso=progreso)
     if accion == "dism":
-        return reparacion_dism(progreso=progreso)
+        return reparacion_dism(progreso=progreso, origen=origen)
     if accion == "red":
         return reset_red()
     raise ValueError("Accion de reparacion desconocida.")
@@ -1638,6 +2289,7 @@ def escanear(progreso=None):
     gpu = obtener_gpu(c)
     placa = obtener_placa(c)
     bateria = obtener_bateria()
+    sistema["Tipo"] = tipo_equipo(c, isinstance(bateria, dict))
     bat_ciclos = estado_bateria_ciclos() or {}
     if isinstance(bateria, dict):
         bateria["Ciclos"] = bat_ciclos.get("Ciclos")
@@ -2007,8 +2659,10 @@ tbody tr:nth-child(even) td { background: #f7f9fc; }
 .firma { margin-top: 44px; display: flex; justify-content: space-between; font-size: 13px; page-break-inside: avoid; }
 .firma div { width: 44%; border-top: 1px solid #333; padding-top: 6px; text-align: center; color: #444; }
 .pie { margin-top: 26px; font-size: 11px; color: #98a2b3; text-align: center; }
-.marca { position: fixed; bottom: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px; padding: 3px 18px; font-size: 10px; color: #475569; background: #f1f5f9; border-top: 1px solid #e2e8f0; z-index: 5; }
-.marca img { height: 20px; }
+.marca { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 20px; border: 1px solid #dbeafe; border-radius: 10px; background: #f8fbff; page-break-inside: avoid; }
+.marca img { max-height: 56px; max-width: 170px; object-fit: contain; }
+.marca-texto { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #334155; line-height: 1.45; }
+.marca-texto b { font-size: 15px; color: #14345c; }
 @page {
   size: A4;
   margin: 0mm;
@@ -2035,7 +2689,9 @@ tbody tr:nth-child(even) td { background: #f7f9fc; }
     margin: 0 auto;
   }
   .marca {
-    display: none !important;
+    page-break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .no-print { display: none !important; }
   th, .pill, tbody tr:nth-child(even) td, .hero, .dot {
@@ -2086,31 +2742,23 @@ def _marca_tecnico_html():
     logo_src = _logo_base64(lic.get("logo") or "")
     if logo_src:
         img = f"<img src='{logo_src}' alt='logo'>"
-    texto = f"<b>{nombre}</b>" + (f" &middot; WhatsApp {wa}" if wa else "")
-    return f"<div class='marca'>{img}<span>{texto}</span></div>"
+    datos = []
+    if nombre:
+        datos.append(f"<b>{nombre}</b>")
+    if wa:
+        datos.append(f"<span>WhatsApp {wa}</span>")
+    texto = " &nbsp;&middot;&nbsp; ".join(datos)
+    return f"<div class='marca'>{img}<div class='marca-texto'>{texto}</div></div>"
 
 
 def _pie_informe_html(nota_porcentajes=True):
-    ahora = datetime.now().strftime("%d/%m/%Y %H:%M")
-    lic = tecnico_licenciado()
-    sufijo = "Los porcentajes son valores instantaneos tomados al momento del escaneo." if nota_porcentajes else ""
-    if lic:
-        marca = f"OptiChek v{VERSION} &middot; Modo tecnico activo"
-        if lic.get("nombre"):
-            marca += f" &mdash; {esc(lic['nombre'])}"
-        wa = (lic.get("whatsapp") or "").strip()
-        if wa:
-            marca += f" &middot; WhatsApp {esc(wa)}"
-        texto = f"Generado el {ahora} por {marca}"
-    else:
-        texto = f"Generado el {ahora} por OptiChek v{VERSION} &mdash; Version gratuita (el modo tecnico agrega tu logo, nombre y WhatsApp al informe)"
-    if sufijo:
-        texto += " &mdash; " + sufijo
-    return f"<p class='pie'>{texto}</p>"
+    # El pie con "Generado el ... por OptiChek" fue eliminado a pedido del usuario.
+    # La identidad del tecnico (logo, nombre y WhatsApp) va en el encabezado de la primera pagina.
+    return ""
 
 
 def _pagina(titulo, contenido, para_pdf=False):
-    marca = "" if para_pdf else _marca_tecnico_html()
+    marca = _marca_tecnico_html()
     botones = "" if para_pdf else "<button class='btn no-print btn-flotante' onclick=\"window.print()\">Guardar como PDF</button><p class='no-print aviso-pdf'>Informe generado por OptiChek. Guarda la version PDF desde la aplicacion (boton PDF del historial).</p>"
     html = f"""<!DOCTYPE html>
 <html lang="es">
@@ -2120,8 +2768,8 @@ def _pagina(titulo, contenido, para_pdf=False):
 <style>{CSS}</style>
 </head>
 <body>
-{marca}
 <div class="hoja">
+{marca}
 {contenido}
 </div>
 {botones}
@@ -2133,22 +2781,29 @@ def _pagina(titulo, contenido, para_pdf=False):
 
 def _html_resumen_hardware(datos):
     sis = datos["Sistema"]
-    modulos_ram = "<br>".join(esc(m) for m in datos["RAM"]["Modulos"]) or "No detectado"
+    modulos_ram = "<br>".join(esc(m) for m in datos["RAM"].get("Modulos", [])) or "No detectado"
+    tipo_ram = (datos["RAM"].get("Tipo") or "").strip()
+    ram_titulo = f"{datos['RAM']['Total_GB']} GB" + (f" {esc(tipo_ram)}" if tipo_ram else "")
     gpus = "<br>".join(esc(g) for g in datos["GPU"]) or "No detectada"
+    tipo_equipo_txt = (sis.get("Tipo") or "No detectado").strip()
+    es_escritorio = any(p in tipo_equipo_txt.lower() for p in ("escritorio", "torre", "todo en uno", "mini pc", "servidor"))
     bater = datos.get("Bateria")
     if bater:
         detalle = f" ({bater['Actual_mWh']} / {bater['Diseno_mWh']} mWh)"
         bateria_html = pill_bateria(bater["Salud_Pct"]) + esc(detalle)
+    elif es_escritorio:
+        bateria_html = "<span class='neutro'>No aplica (equipo de escritorio)</span>"
     else:
-        bateria_html = "<span class='neutro'>No detectada (equipo de escritorio o sin datos)</span>"
+        bateria_html = "<span class='neutro'>No detectada</span>"
 
     return f"""
 <table>
 <tr><td style='width:34%'><b>Equipo</b></td><td>{esc(sis['Equipo'])} &mdash; {esc(sis['Fabricante'])} {esc(sis['Modelo'])}</td></tr>
+<tr><td><b>Tipo de equipo</b></td><td>{esc(tipo_equipo_txt)}</td></tr>
 <tr><td><b>Usuario</b></td><td>{esc(sis['Usuario'])}</td></tr>
 <tr><td><b>Sistema Operativo</b></td><td>{esc(sis['Windows'])} ({esc(sis['Arquitectura'])}, Build {esc(sis['Build'])})</td></tr>
 <tr><td><b>Procesador</b></td><td>{esc(datos['CPU']['Modelo'])}<br><span class='neutro'>{datos['CPU']['Nucleos']} nucleos / {datos['CPU']['Hilos']} hilos @ {datos['CPU']['GHz']} GHz</span></td></tr>
-<tr><td><b>Memoria RAM</b></td><td>{datos['RAM']['Total_GB']} GB<br><span class='neutro'>{modulos_ram}</span></td></tr>
+<tr><td><b>Memoria RAM</b></td><td>{ram_titulo}<br><span class='neutro'>{modulos_ram}</span></td></tr>
 <tr><td><b>Graficos</b></td><td>{gpus}</td></tr>
 <tr><td><b>Placa madre / BIOS</b></td><td>{esc(datos['Placa']['Placa'])} &mdash; BIOS {esc(datos['Placa']['BIOS'])} ({esc(datos['Placa']['Fecha_BIOS'] or 's/f')})</td></tr>
 <tr><td><b>Bateria</b></td><td>{bateria_html}</td></tr>
@@ -2257,7 +2912,8 @@ def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
     if temp_val is not None:
         celda_temp = f"{fmt(temp_val)} &deg;C<span class='neutro'> (via {fuente_temp})</span>" if fuente_temp else f"{fmt(temp_val)} &deg;C"
     else:
-        celda_temp = "<span class='neutro'>No disponible: el hardware no expuso sensores compatibles</span>"
+        celda_temp = ("<span class='neutro'>No disponible: el firmware no expone sensores por ACPI/WMI. "
+                      "Probar ejecutar como administrador o abrir LibreHardwareMonitor antes del escaneo.</span>")
 
     slots = datos.get("Slots_RAM") or {}
     if isinstance(slots.get("Slots"), int) and isinstance(slots.get("Ocupados"), int):
@@ -2403,9 +3059,11 @@ def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
         )
 
     recs = recomendaciones_comerciales(datos)
+    recs_manual = recomendaciones_manuales(datos)
     items_rec = ""
-    if recs:
+    if recs or recs_manual:
         items_rec = "".join(f"<li>{dot_severidad(sev)}{esc(texto)}</li>" for sev, texto in recs)
+        items_rec += "".join(f"<li>{dot_severidad('info')}{esc(texto)}</li>" for texto in recs_manual)
         seccion_rec = f"<div class='seccion'><h2>Recomendaciones del tecnico</h2><ul class='lista-cliente'>{items_rec}</ul></div>"
     else:
         seccion_rec = ""
