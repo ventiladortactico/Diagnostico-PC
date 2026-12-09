@@ -1520,6 +1520,21 @@ class App(ctk.CTk):
         prev = nucleo.cargar_checklist(sid) or {}
         prev_items = {item.get("Titulo"): bool(item.get("Ok")) for item in prev.get("Items", [])}
 
+        tipo = ""
+        try:
+            historial = nucleo.cargar_historial(sid)
+            if historial:
+                tipo = ((historial[-1]["datos"].get("Sistema") or {}).get("Tipo") or "").lower()
+        except Exception:
+            tipo = ""
+        es_escritorio = any(p in tipo for p in ("escritorio", "torre", "todo en uno", "mini pc", "servidor"))
+        items_checklist = list(nucleo.CHECKLIST_FISICA)
+        if es_escritorio:
+            items_checklist = [
+                t for t in items_checklist
+                if not t.lower().startswith(("bateria", "bisagras", "carga:"))
+            ]
+
         dialogo = ctk.CTkToplevel(self)
         dialogo.title("Revision fisica del equipo")
         dialogo.geometry("560x680")
@@ -1531,7 +1546,7 @@ class App(ctk.CTk):
         panel = ctk.CTkScrollableFrame(dialogo, width=520, height=330, fg_color=CARD, corner_radius=10)
         panel.pack(padx=20, pady=(10, 6), fill="both", expand=True)
         vars_chk = {}
-        for titulo in nucleo.CHECKLIST_FISICA:
+        for titulo in items_checklist:
             var = BooleanVar(value=prev_items.get(titulo, False))
             vars_chk[titulo] = var
             ctk.CTkCheckBox(panel, text=titulo, variable=var, font=("Segoe UI", 13)).pack(anchor="w", padx=12, pady=4)

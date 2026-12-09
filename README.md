@@ -23,7 +23,7 @@ La versión gratuita genera todos los informes. Si sos **técnico de reparación
 ## Qué hace
 
 - **Escaneo completo**: CPU, RAM (con tipo DDR3/DDR4/DDR5, formato DIMM/SODIMM y velocidad), swap, discos físicos con S.M.A.R.T., particiones y espacio libre, programas que arrancan con Windows, temperaturas (multi-fuente: LibreHardwareMonitor/OpenHardwareMonitor → ACPI → contadores de Windows → GPU NVIDIA), GPU, placa madre, batería (salud real según diseño vs capacidad actual) y tiempo de encendido.
-- **Tipo de equipo**: detecta notebook, escritorio, todo en uno o mini PC. En escritorio la batería se muestra como “No aplica” y no se generan recomendaciones de batería.
+- **Tipo de equipo**: detecta notebook, escritorio, todo en uno o mini PC. En escritorio la batería se muestra como “No aplica”, no se generan recomendaciones de batería y la revisión física oculta los ítems de notebook (batería, bisagras y cargador).
 - **Diagnóstico automático con semáforo**: cada aspecto se clasifica como 🟢 Correcto / 🟡 Atención / 🔴 Problema, con umbrales configurables en el código.
 - **Recomendaciones del técnico**: además de las que detecta el diagnóstico, podés marcar sugerencias rápidas o escribir texto libre para cada escaneo (botón *Sugerencias* en el historial). Se guardan en el escaneo y salen en el PDF.
 - **Informe PDF doble**: primera página simple para el cliente + páginas técnicas con todo el detalle. Se guarda automáticamente en la carpeta *Descargas*.

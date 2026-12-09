@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.27"
+VERSION = "3.28"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
