@@ -14,7 +14,7 @@ Herramienta portable para técnicos de reparación de PC: escanea el estado comp
 
 ## Licencia de técnico
 
-La versión gratuita genera todos los informes. Si sos **técnico de reparación**, activá el **modo técnico** (botón *Modo técnico*) y tus PDFs pasan a llevar tu **logo, nombre y WhatsApp en el encabezado de la primera página** (el pie ya no repite la línea de “Generado por OptiChek”).
+La versión gratuita genera todos los informes. Si sos **técnico de reparación**, activá el **modo técnico** (botón *Modo técnico*) y tus PDFs pasan a llevar tu **logo, nombre y WhatsApp en el encabezado de la primera página** (el pie ya no repite la línea de "Generado por OptiChek"). El logo puede ser **PNG, JPG/JPEG, BMP, WebP, GIF, ICO o SVG**. Se recomienda PNG con fondo transparente, horizontal y de 600 a 1200 px de ancho.
 
 - Licencia de técnico (un solo pago): **$29.990**
 - Pagás acá: [https://mpago.li/2w4jF47](https://mpago.li/2w4jF47)

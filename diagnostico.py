@@ -260,7 +260,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             anchor="w",
         ).pack(fill="x")
 
-        ctk.CTkLabel(self.cuerpo, text="Logo (PNG o JPG)", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(8, 2))
+        ctk.CTkLabel(self.cuerpo, text="Logo (PNG, JPG, BMP, WebP o ICO)", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(8, 2))
         fila = ctk.CTkFrame(self.cuerpo, fg_color="transparent")
         fila.pack(fill="x")
         self.lbl_logo = ctk.CTkLabel(
@@ -434,7 +434,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
     def _elegir_logo(self):
         ruta = filedialog.askopenfilename(
             title="Logo del tecnico",
-            filetypes=[("Imagen", "*.png *.jpg *.jpeg *.bmp"), ("Todos", "*.*")],
+            filetypes=[("Imagen", "*.png *.jpg *.jpeg *.bmp *.webp *.gif *.ico"), ("Todos", "*.*")],
         )
         if ruta:
             self._logo = ruta

@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.28"
+VERSION = "3.29"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -1124,15 +1124,38 @@ def fmt(v, dec=1):
 
 
 def _logo_base64(ruta):
-    """Convierte la ruta de imagen del logo a un URI Base64 para incrustación directa en HTML."""
+    """Convierte la imagen del logo a un URI Base64 para incrustarla en el HTML.
+
+    Acepta los formatos que el navegador muestra directo (PNG, JPG, BMP, WebP, GIF)
+    y convierte a PNG los que no (ICO, TIFF). También admite SVG.
+    """
     if not ruta or not os.path.exists(ruta):
         return ""
     try:
         ext = os.path.splitext(ruta)[1].lower().lstrip(".")
-        mime = f"image/{'jpeg' if ext in ('jpg', 'jpeg') else ext or 'png'}"
-        with open(ruta, "rb") as fh:
-            b64 = base64.b64encode(fh.read()).decode("ascii")
-        return f"data:{mime};base64,{b64}"
+        if ext in ("png", "jpg", "jpeg", "bmp", "webp", "gif"):
+            mime = "jpeg" if ext in ("jpg", "jpeg") else ext
+            with open(ruta, "rb") as fh:
+                b64 = base64.b64encode(fh.read()).decode("ascii")
+            return f"data:image/{mime};base64,{b64}"
+        if ext == "svg":
+            with open(ruta, "rb") as fh:
+                b64 = base64.b64encode(fh.read()).decode("ascii")
+            return f"data:image/svg+xml;base64,{b64}"
+
+        # ICO, TIFF u otros: se convierten a PNG para que el PDF los muestre.
+        import io
+
+        from PIL import Image
+
+        with Image.open(ruta) as im:
+            if getattr(im, "is_animated", False):
+                im.seek(0)
+            rgba = im.convert("RGBA")
+            buf = io.BytesIO()
+            rgba.save(buf, format="PNG")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        return f"data:image/png;base64,{b64}"
     except Exception:
         return ""
 
