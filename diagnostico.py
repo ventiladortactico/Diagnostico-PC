@@ -102,18 +102,26 @@ class DialogoRecomendaciones(ctk.CTkToplevel):
         self.datos = datos
         self.al_guardar = al_guardar
         self.title(f"Recomendaciones del escaneo #{num:03d}")
-        self.resizable(False, True)
+        self.resizable(True, True)
+        self.minsize(520, 420)
         self.transient(master)
         self.configure(fg_color=FONDO)
-        centrar_dialogo(self, master, 660, 760)
+        alto = min(760, max(480, self.winfo_screenheight() - 120))
+        centrar_dialogo(self, master, 660, alto)
         self.grab_set()
 
+        botones = ctk.CTkFrame(self, fg_color="transparent")
+        botones.pack(side="bottom", fill="x", padx=24, pady=(10, 16))
+
+        contenedor = ctk.CTkScrollableFrame(self, fg_color=FONDO, corner_radius=0)
+        contenedor.pack(fill="both", expand=True)
+
         ctk.CTkLabel(
-            self, text="RECOMENDACIONES DEL TECNICO",
+            contenedor, text="RECOMENDACIONES DEL TECNICO",
             font=("Segoe UI", 17, "bold"), text_color=ACENTO,
         ).pack(pady=(20, 2))
         ctk.CTkLabel(
-            self,
+            contenedor,
             text=f"Escaneo #{num:03d} - {nucleo.nombre_escaneo(datos, num)}",
             font=("Segoe UI", 11), text_color=TEXTO3,
         ).pack()
@@ -123,10 +131,10 @@ class DialogoRecomendaciones(ctk.CTkToplevel):
         automaticas = nucleo.recomendaciones_comerciales(datos)
         if automaticas:
             ctk.CTkLabel(
-                self, text="Diagnostico automatico (siempre se incluye en el informe)",
+                contenedor, text="Diagnostico automatico (siempre se incluye en el informe)",
                 font=("Segoe UI", 12, "bold"), text_color=TEXTO, anchor="w",
             ).pack(fill="x", padx=24, pady=(12, 4))
-            marco_auto = ctk.CTkFrame(self, fg_color=CARD, corner_radius=8)
+            marco_auto = ctk.CTkFrame(contenedor, fg_color=CARD, corner_radius=8)
             marco_auto.pack(fill="x", padx=24)
             for sev, texto in automaticas:
                 color = {"problema": ROJO, "atencion": AMBAR, "ok": VERDE, "info": GRIS}.get(sev, GRIS)
@@ -136,11 +144,11 @@ class DialogoRecomendaciones(ctk.CTkToplevel):
                 ).pack(anchor="w", padx=12, pady=3)
 
         ctk.CTkLabel(
-            self, text="Sugerencias rapidas (marca las que quieras agregar)",
+            contenedor, text="Sugerencias rapidas (marca las que quieras agregar)",
             font=("Segoe UI", 12, "bold"), text_color=TEXTO, anchor="w",
         ).pack(fill="x", padx=24, pady=(14, 4))
-        panel = ctk.CTkScrollableFrame(self, height=190, fg_color=CARD, corner_radius=8)
-        panel.pack(fill="both", expand=True, padx=24)
+        panel = ctk.CTkFrame(contenedor, fg_color=CARD, corner_radius=8)
+        panel.pack(fill="x", padx=24)
         self.vars = {}
         for texto in nucleo.RECOMENDACIONES_SUGERIDAS:
             var = BooleanVar(value=texto in actuales)
@@ -151,17 +159,21 @@ class DialogoRecomendaciones(ctk.CTkToplevel):
             ).pack(anchor="w", padx=10, pady=5)
 
         ctk.CTkLabel(
-            self, text="Otras recomendaciones (una por linea)",
+            contenedor, text="Otras recomendaciones (una por linea)",
             font=("Segoe UI", 12, "bold"), text_color=TEXTO, anchor="w",
         ).pack(fill="x", padx=24, pady=(14, 4))
-        self.txt = ctk.CTkTextbox(self, height=95, font=("Segoe UI", 12))
+        self.txt = ctk.CTkTextbox(contenedor, height=95, font=("Segoe UI", 12))
         self.txt.pack(fill="x", padx=24)
         libres = [t for t in actuales if t not in nucleo.RECOMENDACIONES_SUGERIDAS]
         if libres:
             self.txt.insert("1.0", "\n".join(libres))
 
-        botones = ctk.CTkFrame(self, fg_color="transparent")
-        botones.pack(fill="x", padx=24, pady=(14, 16))
+        ctk.CTkLabel(
+            contenedor,
+            text="Estas recomendaciones se copian automaticamente al proximo escaneo del servicio.",
+            font=("Segoe UI", 10), text_color=TEXTO3, anchor="w", justify="left", wraplength=580,
+        ).pack(fill="x", padx=24, pady=(6, 0))
+
         ctk.CTkButton(
             botones, text="Cancelar", height=36, fg_color="transparent",
             border_width=1, border_color=BORDE, hover_color=CARD, text_color=TEXTO,

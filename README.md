@@ -14,7 +14,7 @@ Herramienta portable para técnicos de reparación de PC: escanea el estado comp
 
 ## Licencia de técnico
 
-La versión gratuita genera todos los informes. Si sos **técnico de reparación**, activá el **modo técnico** (botón *Modo técnico*) y tus PDFs pasan a llevar tu **logo, nombre y WhatsApp en el encabezado de la primera página** (el pie ya no repite la línea de "Generado por OptiChek"). El logo puede ser **PNG, JPG/JPEG, BMP, WebP, GIF, ICO o SVG**. Se recomienda PNG con fondo transparente, horizontal y de 600 a 1200 px de ancho.
+La versión gratuita genera todos los informes. Si sos **técnico de reparación**, activá el **modo técnico** (botón *Modo técnico*) y tus PDFs pasan a llevar el **logo, el nombre del técnico del servicio y el WhatsApp en el encabezado de la primera página** (el pie ya no repite la línea de "Generado por OptiChek"). El logo puede ser **PNG, JPG/JPEG, BMP, WebP, GIF, ICO o SVG**. Se recomienda PNG con fondo transparente, horizontal y de 600 a 1200 px de ancho.
 
 - Licencia de técnico (un solo pago): **$29.990**
 - Pagás acá: [https://mpago.li/2w4jF47](https://mpago.li/2w4jF47)
@@ -25,7 +25,7 @@ La versión gratuita genera todos los informes. Si sos **técnico de reparación
 - **Escaneo completo**: CPU, RAM (con tipo DDR3/DDR4/DDR5, formato DIMM/SODIMM y velocidad), swap, discos físicos con S.M.A.R.T., particiones y espacio libre, programas que arrancan con Windows, temperaturas (multi-fuente: LibreHardwareMonitor/OpenHardwareMonitor → ACPI → contadores de Windows → GPU NVIDIA), GPU, placa madre, batería (salud real según diseño vs capacidad actual) y tiempo de encendido.
 - **Tipo de equipo**: detecta notebook, escritorio, todo en uno o mini PC. En escritorio la batería se muestra como “No aplica”, no se generan recomendaciones de batería y la revisión física oculta los ítems de notebook (batería, bisagras y cargador).
 - **Diagnóstico automático con semáforo**: cada aspecto se clasifica como 🟢 Correcto / 🟡 Atención / 🔴 Problema, con umbrales configurables en el código.
-- **Recomendaciones del técnico**: además de las que detecta el diagnóstico, podés marcar sugerencias rápidas o escribir texto libre para cada escaneo (botón *Sugerencias* en el historial). Se guardan en el escaneo y salen en el PDF.
+- **Recomendaciones del técnico**: además de las que detecta el diagnóstico, podés marcar sugerencias rápidas o escribir texto libre para cada escaneo (botón *Sugerencias* en el historial). Se guardan en el escaneo, salen en el PDF y se copian automáticamente al siguiente escaneo del mismo servicio.
 - **Informe PDF doble**: primera página simple para el cliente + páginas técnicas con todo el detalle. Se guarda automáticamente en la carpeta *Descargas*.
 - **Historial por servicio**: cada cliente es un servicio (`SRV-FECHA-NNN`) con su propio historial numerado de escaneos. Podés nombrar cada escaneo (ej: "Limpieza inicial") o dejar el número automático.
 - **Comparación antes/después**: elegís dos escaneos cualquiera del servicio y genera un PDF de diferencias que distingue *qué cambió* de *qué significa* (mejoró/empeoró), incluyendo evolución del diagnóstico (hallazgos resueltos, nuevos y persistentes).

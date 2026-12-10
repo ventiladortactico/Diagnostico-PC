@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.29"
+VERSION = "3.30"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -884,6 +884,20 @@ def _guardar_meta_servicio(sid, meta):
     _guardar_json_atomico(arch, meta)
 
 
+def _recomendaciones_escaneo_anterior(sid, num_anterior):
+    if not isinstance(num_anterior, int) or num_anterior <= 0:
+        return []
+    patron = os.path.join(dir_escaneos(sid), f"escaneo_{num_anterior:03d}_*.json")
+    for archivo in glob.glob(patron):
+        try:
+            with open(archivo, "r", encoding="utf-8") as fh:
+                datos = json.load(fh)
+        except (IOError, json.JSONDecodeError):
+            continue
+        return recomendaciones_manuales(datos)
+    return []
+
+
 def guardar_escaneo(datos, sid, nombre=""):
     nums = []
     for f in glob.glob(os.path.join(dir_escaneos(sid), "escaneo_*.json")):
@@ -900,6 +914,8 @@ def guardar_escaneo(datos, sid, nombre=""):
     datos["Servicio"] = sid
     nombre = (nombre or "").strip()
     datos["Nombre"] = nombre if nombre else f"Escaneo #{num:03d}"
+    if "Recomendaciones_Tecnico" not in datos:
+        datos["Recomendaciones_Tecnico"] = _recomendaciones_escaneo_anterior(sid, max_existente)
     _guardar_json_atomico(archivo, datos)
     meta = cargar_servicio(sid) or {}
     if isinstance(meta, dict):
@@ -2247,9 +2263,9 @@ def recomendaciones_comerciales(datos):
     if isinstance(slots.get("Ocupados"), int) and isinstance(slots.get("Slots"), int) and 0 <= slots["Ocupados"] < slots["Slots"]:
         libres = slots["Slots"] - slots["Ocupados"]
         if libres == 1:
-            rec.append(("info", f"Queda 1 slot de RAM libre de {slots['Slots']}. Una ampliacion de memoria es simple y economica."))
+            rec.append(("info", f"Queda 1 slot de RAM libre de {slots['Slots']}."))
         else:
-            rec.append(("info", f"Quedan {libres} slots de RAM libres de {slots['Slots']}. Una ampliacion de memoria es simple y economica."))
+            rec.append(("info", f"Quedan {libres} slots de RAM libres de {slots['Slots']}."))
     bsod = datos.get("BSOD_30d")
     if isinstance(bsod, int) and bsod >= 2:
         rec.append(("problema", f"Se registraron {bsod} pantallas azules en 30 dias. Se recomienda revisar drivers, memoria y registro del sistema."))
@@ -2730,16 +2746,14 @@ tbody tr:nth-child(even) td { background: #f7f9fc; }
 def _metas_servicio(servicio):
     lineas = []
     if servicio:
-        tecnico = servicio.get("Tecnico", "")
         lineas.append(f"<b>Servicio:</b> {esc(servicio.get('Id', ''))}")
         lineas.append(f"<b>Cliente:</b> {esc(servicio.get('Cliente', ''))}")
     return lineas
 
 
-def _cabecera(titulo, subtitulo, equipo, lineas_meta, chips_html="", tecnico=None):
+def _cabecera(titulo, subtitulo, equipo, lineas_meta, chips_html=""):
     meta = "<br>".join(lineas_meta)
     chips = f"\n    {chips_html}" if chips_html else ""
-    quien = esc(tecnico) if tecnico else "______________________"
     return f"""
 <div class="cabecera">
   <div>
@@ -2748,18 +2762,17 @@ def _cabecera(titulo, subtitulo, equipo, lineas_meta, chips_html="", tecnico=Non
   </div>
   <div class="meta">
     <b>Equipo:</b> {esc(equipo)}<br>
-    {meta}<br>
-    <b>Tecnico:</b> {quien}
+    {meta}
   </div>
 </div>
 """
 
 
-def _marca_tecnico_html():
+def _marca_tecnico_html(tecnico=None):
     lic = tecnico_licenciado()
     if not lic:
         return ""
-    nombre = esc(lic.get("nombre") or "")
+    nombre = esc((tecnico or lic.get("nombre") or "").strip())
     wa = esc(lic.get("whatsapp") or "")
     img = ""
     logo_src = _logo_base64(lic.get("logo") or "")
@@ -2780,8 +2793,8 @@ def _pie_informe_html(nota_porcentajes=True):
     return ""
 
 
-def _pagina(titulo, contenido, para_pdf=False):
-    marca = _marca_tecnico_html()
+def _pagina(titulo, contenido, para_pdf=False, tecnico=None):
+    marca = _marca_tecnico_html(tecnico)
     botones = "" if para_pdf else "<button class='btn no-print btn-flotante' onclick=\"window.print()\">Guardar como PDF</button><p class='no-print aviso-pdf'>Informe generado por OptiChek. Guarda la version PDF desde la aplicacion (boton PDF del historial).</p>"
     html = f"""<!DOCTYPE html>
 <html lang="es">
@@ -2834,7 +2847,7 @@ def _html_resumen_hardware(datos):
 """
 
 
-def _html_pagina_cliente_escaneo(datos, hallazgos, servicio, num, tecnico):
+def _html_pagina_cliente_escaneo(datos, hallazgos, servicio, num):
     estado, clase_estado = estado_general(hallazgos)
     equipo = datos["Sistema"].get("Equipo", "Equipo")
 
@@ -2852,7 +2865,6 @@ def _html_pagina_cliente_escaneo(datos, hallazgos, servicio, num, tecnico):
         f"Hoja de resumen para el cliente &mdash; {esc(nombre_escaneo(datos, num))}",
         equipo,
         lineas_meta,
-        tecnico=tecnico,
     )
 
     hero = f"""
@@ -2923,7 +2935,7 @@ def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
     tecnico = (servicio or {}).get("Tecnico") or None
     hallazgos = diagnosticar(datos)
 
-    pagina_cliente = _html_pagina_cliente_escaneo(datos, hallazgos, servicio, num, tecnico)
+    pagina_cliente = _html_pagina_cliente_escaneo(datos, hallazgos, servicio, num)
 
     bater = datos.get("Bateria")
 
@@ -3104,7 +3116,6 @@ def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
         f"Diagnostico completo del equipo &mdash; {esc(nombre_escaneo(datos, num))}",
         equipo,
         _metas_servicio(servicio) + [f"<b>Fecha del escaneo:</b> {esc(datos['Fecha'])}"],
-        tecnico=tecnico,
     )
 
     contenido_tecnico = (
@@ -3137,7 +3148,7 @@ def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
     )
 
     titulo = f"Diagnostico #{num:03d} - {equipo}"
-    return _pagina(titulo, pagina_cliente + contenido_tecnico, para_pdf=para_pdf)
+    return _pagina(titulo, pagina_cliente + contenido_tecnico, para_pdf=para_pdf, tecnico=tecnico)
 
 
 def _tabla_hallazgos(lista, vacio):
@@ -3335,7 +3346,6 @@ def generar_html_diferencias(a, b, et_a, et_b, servicio=None, para_pdf=False):
             f"<b>Escaneo B ({esc(et_b_full)}):</b> {esc(b['Fecha'])}",
         ],
         chips_html=chips_tecnicos,
-        tecnico=tecnico,
     )
 
     if total_cambios == 0:
@@ -3345,9 +3355,13 @@ def generar_html_diferencias(a, b, et_a, et_b, servicio=None, para_pdf=False):
             + "<div class='seccion vacio'><h2>Sin diferencias tecnicas</h2>"
             + "<p>Los dos escaneos son identicos en las metricas monitoreadas: rendimiento, programas de inicio,<br>"
             + "almacenamiento, estado SMART y diagnostico automatico no presentan cambios.</p></div>"
-            + f"<p class='pie'>OptiChek v{VERSION}</p>"
         )
-        return _pagina(f"Diferencias {et_a} vs {et_b} - {equipo}", contenido, para_pdf=para_pdf)
+        return _pagina(
+            f"Diferencias {et_a} vs {et_b} - {equipo}",
+            contenido,
+            para_pdf=para_pdf,
+            tecnico=tecnico,
+        )
 
     secciones = f"<div class='salto-pagina'></div>" + cabecera_tec
 
@@ -3405,7 +3419,7 @@ def generar_html_diferencias(a, b, et_a, et_b, servicio=None, para_pdf=False):
     secciones += "<div class='firma'><div>Firma del tecnico</div><div>Firma del cliente</div></div>"
     secciones += _pie_informe_html(False)
 
-    return _pagina(f"Diferencias {et_a} vs {et_b} - {equipo}", pagina_cliente + secciones, para_pdf=para_pdf)
+    return _pagina(f"Diferencias {et_a} vs {et_b} - {equipo}", pagina_cliente + secciones, para_pdf=para_pdf, tecnico=tecnico)
 
 
 _SERVIDOR_INFORMES = {"httpd": None, "puerto": None, "extra": {}}
