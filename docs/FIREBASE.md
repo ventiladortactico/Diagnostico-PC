@@ -216,12 +216,33 @@ Con Cloud Functions hace falta el plan Blaze. Si no querés habilitarlo, hay una
 alternativa **gratuita** con Google Apps Script: crea el checkout, recibe el
 webhook de Mercado Pago, acredita la licencia y te manda una alerta por email.
 
+Usa **Checkout Pro con la Orders API** (`POST /v1/orders`), que es la API vigente.
+La antigua **Preferences API** (`/checkout/preferences`) quedó marcada como
+obsoleta por Mercado Pago y no se usa en este proyecto.
+
 Archivos listos para pegar:
 
 - `admin/mercadopago_webhook_appsscript.js` → código.
 - `admin/appsscript.json` → manifiesto (permisos y publicación como Web App).
 
-### 7.1 Crear el Web App
+### 7.1 Crear la aplicación en Mercado Pago
+
+1. Entrá a **Tus integraciones → Crear aplicación**.
+2. Elegí **Pagos online → Checkout Pro**.
+3. Cuando pregunte qué API usar, elegí **Orders** (no *Preferences*).
+4. Dejá la aplicación en **modo producción**.
+5. Copiá el **Access Token** que empieza con `APP_USR-...` (no la Public Key).
+6. En **Webhooks** de esa misma aplicación:
+   - URL de producción: la URL `/exec` del Web App (paso 7.2).
+   - Evento: **Order (Mercado Pago)** y, si está disponible, **Pagos (legacy)**
+     como respaldo. No hace falta marcar el resto.
+   - Copiá la **clave secreta** del webhook.
+
+> Si el Access Token es de una aplicación de **Checkout API** o de prueba, la
+> creación de la order puede devolver `403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES`.
+> En ese caso creá la aplicación nueva como **Checkout Pro → Orders**.
+
+### 7.2 Crear el Web App
 
 1. Entrá a [script.google.com](https://script.google.com) con la cuenta dueña
    del proyecto Firebase y creá un proyecto nuevo.
@@ -251,7 +272,7 @@ Archivos listos para pegar:
 6. Copiá la URL que termina en `/exec` y guardala en la propiedad
    `PUBLIC_URL`.
 
-### 7.2 Conectar la app
+### 7.3 Conectar la app
 
 En `firebase_config.py`, poné la URL del Web App:
 
@@ -267,7 +288,7 @@ set OPTICHEK_URL_CHECKOUT=https://script.google.com/macros/s/XXXX/exec
 
 Al estar configurada, `PAGO_AUTOMATICO` se activa solo:
 
-- cada cuenta paga con una preferencia propia (el pago queda ligado a su UID);
+- cada cuenta paga con una orden propia (el pago queda ligado a su UID);
 - el webhook acredita `vence` y `estado: activa` en Firestore;
 - la app consulta cada 8 segundos mientras el diálogo está abierto y habilita
   el modo técnico sin que el usuario haga nada;
@@ -277,7 +298,7 @@ Al estar configurada, `PAGO_AUTOMATICO` se activa solo:
 
 Sin `URL_CHECKOUT`, la app sigue con el link fijo y la activación manual.
 
-### 7.3 Probar la detección automática sin pagar
+### 7.4 Probar la detección automática sin pagar
 
 1. Abrí **Modo técnico** con una cuenta sin licencia (dejá el diálogo abierto).
 2. En otra ventana, activá la licencia a mano:
@@ -292,13 +313,16 @@ Para probar el webhook real, hacé un pago de prueba con usuarios de prueba de
 Mercado Pago o un monto mínimo, y revisá **Apps Script → Ejecuciones** y la
 colección `pagos/{marca}` en Firestore.
 
-### 7.4 Seguridad
+### 7.5 Seguridad
 
 - El webhook valida `x-signature` con `MP_WEBHOOK_SECRET`.
-- Solo acredita pagos con estado `approved`, moneda `ARS` y monto mayor o igual
-  a `MP_PRICE`.
-- Usa `pagos/{marca}` como marca de idempotencia: un mismo pago no se acredita
-  dos veces.
+- Solo acredita órdenes en estado `processed` (o pagos `approved`), moneda `ARS`
+  y monto mayor o igual a `MP_PRICE`.
+- Usa `pagos/{marca}` como marca de idempotencia: `orden_<id>` para orders y
+  `pago_<id>` para pagos.
+- Si Mercado Pago manda la notificación de la order y la del pago casi juntas,
+  la cuenta guarda `ultima_activacion` / `ultimo_pago` y evita acreditar dos
+  veces la misma compra.
 - El token de Mercado Pago y el secreto viven solo en Apps Script, nunca en el
   `.exe`.
 

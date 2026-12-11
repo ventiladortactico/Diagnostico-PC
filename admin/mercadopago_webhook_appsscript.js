@@ -1,15 +1,18 @@
 /**
- * OptiChek - activacion automatica de pagos con Mercado Pago
- * ==========================================================
+ * OptiChek - activacion automatica de pagos con Mercado Pago (Orders API)
+ * =======================================================================
  *
  * Este archivo se pega en un proyecto de Google Apps Script y se publica como
  * "Web app". No necesita Blaze ni servidor propio.
  *
  * Hace tres cosas:
- *   1. Crea una preferencia de pago por cada cuenta (el pago queda ligado al UID).
+ *   1. Crea una order de pago por cada cuenta (el pago queda ligado al UID).
  *   2. Recibe el webhook de Mercado Pago y valida la firma.
  *   3. Si el pago esta aprobado, extiende la licencia en Firestore y avisa al
  *      administrador por email (y opcionalmente por Telegram).
+ *
+ * Usa la API nueva de Orders (Checkout Pro via Orders API). La API vieja de
+ * Preferences sera descontinuada por Mercado Pago, por eso no se usa.
  *
  * Instalacion (detallada en docs/FIREBASE.md):
  *   1. script.google.com -> Nuevo proyecto.
@@ -79,7 +82,8 @@ function doGet(e) {
   return responder({
     ok: true,
     servicio: 'optichek-webhook',
-    version: '1.0',
+    version: '2.0',
+    api: 'orders',
     ahora: new Date().toISOString()
   });
 }
@@ -109,50 +113,69 @@ function doPost(e) {
 }
 
 // ---------------------------------------------------------------------------
-// Checkout por cuenta
+// Checkout por cuenta (Orders API - Checkout Pro)
 // ---------------------------------------------------------------------------
 
 function crearCheckout(params, cuerpo) {
   var token = cfg('MP_ACCESS_TOKEN');
-  if (!token) return responder({ error: 'Falta configurar MP_ACCESS_TOKEN en Apps Script.' });
+  if (!token) return responder({ ok: false, error: 'Falta configurar MP_ACCESS_TOKEN en Apps Script.' });
 
   var uid = String(cuerpo.uid || params.uid || '').trim();
   var email = String(cuerpo.email || params.email || '').trim();
-  if (!/^[A-Za-z0-9_-]{6,128}$/.test(uid)) {
-    return responder({ error: 'UID invalido.' });
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(uid)) {
+    return responder({ ok: false, error: 'UID invalido.' });
   }
 
   var precio = Number(cfg('MP_PRICE', '29990'));
-  if (!(precio > 0)) return responder({ error: 'Precio invalido.' });
+  if (!(precio > 0)) return responder({ ok: false, error: 'Precio invalido.' });
 
   var url = scriptUrl();
-  var preferencia = {
+  var monto = precio.toFixed(2);
+
+  var orden = {
+    type: 'online',
+    processing_mode: 'manual',
+    capture_mode: 'automatic_async',
+    total_amount: monto,
+    external_reference: uid,
+    description: 'Suscripcion OptiChek - 1 anio',
     items: [{
       title: 'Suscripcion OptiChek - 1 anio',
       quantity: 1,
-      currency_id: 'ARS',
-      unit_price: precio
+      unit_price: monto
     }],
-    payer: email ? { email: email } : undefined,
-    external_reference: uid,
-    metadata: { tecnico_id: uid },
-    notification_url: url,
-    statement_descriptor: 'OPTICHEK',
-    back_urls: {
-      success: url + '?pago=ok',
-      pending: url + '?pago=pendiente',
-      failure: url + '?pago=error'
-    },
-    auto_return: 'approved'
+    config: {
+      online: {
+        success_url: url + '?pago=ok',
+        pending_url: url + '?pago=pendiente',
+        failure_url: url + '?pago=error',
+        auto_return: 'approved'
+      }
+    }
   };
 
-  var datos = mpPost('/checkout/preferences', preferencia, token);
-  var initPoint = datos.init_point || datos.sandbox_init_point;
+  if (email) orden.payer = { email: email };
+
+  var datos = mpPost('/v1/orders', orden, token, {
+    'X-Idempotency-Key': Utilities.getUuid()
+  });
+
+  var initPoint = datos.checkout_url || datos.init_point;
   if (!initPoint) {
-    return responder({ error: 'Mercado Pago no devolvio un link de pago.', detalle: datos });
+    return responder({
+      ok: false,
+      error: 'Mercado Pago no devolvio un link de pago.',
+      detalle: datos
+    });
   }
 
-  return responder({ ok: true, init_point: initPoint, precio: precio });
+  return responder({
+    ok: true,
+    init_point: initPoint,
+    checkout_url: initPoint,
+    orden_id: datos.id || '',
+    precio: precio
+  });
 }
 
 function paginaPago(estado) {
@@ -185,7 +208,9 @@ function recibirWebhook(e, params, cuerpo) {
   if (!token) return responder({ ok: false, error: 'Falta configurar MP_ACCESS_TOKEN.' });
 
   var secreto = cfg('MP_WEBHOOK_SECRET');
-  var topic = String(params.type || params.topic || cuerpo.type || cuerpo.topic || cuerpo.action || '');
+  var topic = String(
+    params.type || params.topic || cuerpo.type || cuerpo.topic || cuerpo.action || ''
+  ).toLowerCase();
   var dataId = String(
     params['data.id'] || params.id ||
     (cuerpo.data && cuerpo.data.id) || cuerpo.id || ''
@@ -201,9 +226,15 @@ function recibirWebhook(e, params, cuerpo) {
   var precio = Number(cfg('MP_PRICE', '29990'));
   var dias = Number(cfg('DIAS_LICENCIA', '365'));
 
-  if (topic.indexOf('merchant_order') === 0 || topic.indexOf('order') === 0) {
-    var orden = mpGet('/merchant_orders/' + encodeURIComponent(dataId), token);
-    var pagos = (orden && orden.payments) || [];
+  // Mercado Pago puede mandar el webhook como "order", "orders" u "order.updated".
+  if (topic === 'order' || topic === 'orders' || topic.indexOf('order.') === 0) {
+    return procesarOrden(dataId, pid, token, precio, dias);
+  }
+
+  // Compatibilidad con la API vieja de merchant orders.
+  if (topic.indexOf('merchant_order') === 0) {
+    var ordenVieja = mpGet('/merchant_orders/' + encodeURIComponent(dataId), token);
+    var pagos = (ordenVieja && ordenVieja.payments) || [];
     for (var i = 0; i < pagos.length; i++) {
       if (pagos[i] && pagos[i].status === 'approved') {
         return procesarPago(String(pagos[i].id), pid, token, precio, dias, 'orden');
@@ -215,6 +246,95 @@ function recibirWebhook(e, params, cuerpo) {
   // Por defecto se procesa como pago (payment.created / payment.updated).
   return procesarPago(dataId, pid, token, precio, dias, 'checkout');
 }
+
+// ---------------------------------------------------------------------------
+// Activacion a partir de una order (Orders API)
+// ---------------------------------------------------------------------------
+
+function procesarOrden(ordenId, pid, token, precio, dias) {
+  if (!ordenId) return responder({ ok: true, nota: 'sin_orden' });
+
+  var orden = mpGet('/v1/orders/' + encodeURIComponent(ordenId), token);
+  var estado = String(orden.status || '');
+  if (estado !== 'processed') {
+    return responder({ ok: true, nota: 'orden_no_procesada', estado: estado });
+  }
+
+  var moneda = String(orden.currency || orden.currency_id || 'ARS').toUpperCase();
+  if (moneda && moneda !== 'ARS') {
+    avisarAdmin('Pago OptiChek en otra moneda', 'Orden ' + ordenId + ' en ' + moneda);
+    return responder({ ok: false, nota: 'moneda_incorrecta' });
+  }
+
+  var pagado = Number(orden.total_paid_amount || orden.total_amount || 0);
+  if (precio > 0 && pagado + 0.01 < precio) {
+    avisarAdmin(
+      'Pago OptiChek con monto menor',
+      'Orden ' + ordenId + ' por $' + pagado + ' (esperado $' + precio + ')'
+    );
+    return responder({ ok: false, nota: 'monto_incorrecto' });
+  }
+
+  var marca = 'orden_' + ordenId;
+  if (existeDoc(pid, 'pagos/' + marca)) {
+    return responder({ ok: true, nota: 'ya_acreditado' });
+  }
+
+  var uid = String(orden.external_reference || '');
+  var emailPagador = String((orden.payer && orden.payer.email) || '');
+
+  var cuenta = null;
+  if (uid) cuenta = leerCuenta(pid, uid);
+  if (!cuenta && emailPagador) cuenta = buscarCuentaPorEmail(pid, emailPagador);
+
+  if (!cuenta) {
+    avisarAdmin(
+      'Pago OptiChek sin cuenta asociada',
+      'Se acredito un pago pero no pudimos encontrar la cuenta.\n\n' +
+        'Pagador: ' + (emailPagador || '(sin email)') + '\n' +
+        'Monto: $' + pagado + '\n' +
+        'Orden ID: ' + ordenId + '\n\n' +
+        'Revisalo en Mercado Pago y activa la cuenta a mano si corresponde.'
+    );
+    return responder({ ok: true, nota: 'sin_cuenta' });
+  }
+
+  if (activacionReciente(cuenta, marca)) {
+    return responder({ ok: true, nota: 'activacion_reciente', uid: cuenta.uid });
+  }
+
+  var nueva = sumarDias(cuenta.vence, dias);
+  actualizarDoc(pid, 'tecnicos/' + cuenta.uid, {
+    vence: nueva,
+    estado: 'activa',
+    ultima_activacion: new Date().toISOString(),
+    ultimo_pago: marca
+  });
+  crearDoc(pid, 'pagos/' + marca, {
+    uid: cuenta.uid,
+    email: cuenta.email || emailPagador,
+    monto: pagado,
+    origen: 'orders',
+    orden_id: ordenId,
+    creado: new Date().toISOString()
+  });
+
+  avisarAdmin(
+    'Pago OptiChek acreditado',
+    'Cuenta: ' + (cuenta.email || cuenta.uid) + '\n' +
+      'Monto: $' + pagado.toLocaleString('es-AR') + '\n' +
+      'Vence: ' + nueva + '\n' +
+      'Orden ID: ' + ordenId + '\n' +
+      'Origen: Checkout Pro (Orders)\n' +
+      'Activacion: automatica'
+  );
+
+  return responder({ ok: true, nota: 'acreditado', uid: cuenta.uid, vence: nueva });
+}
+
+// ---------------------------------------------------------------------------
+// Activacion a partir de un pago (payment.created / payment.updated)
+// ---------------------------------------------------------------------------
 
 function procesarPago(pagoId, pid, token, precio, dias, origen) {
   if (!pagoId) return responder({ ok: true, nota: 'sin_pago' });
@@ -228,7 +348,10 @@ function procesarPago(pagoId, pid, token, precio, dias, origen) {
     return responder({ ok: false, nota: 'moneda_incorrecta' });
   }
   if (precio > 0 && Number(pago.transaction_amount) + 0.01 < precio) {
-    avisarAdmin('Pago OptiChek con monto menor', 'Pago ' + pagoId + ' por $' + pago.transaction_amount + ' (esperado $' + precio + ')');
+    avisarAdmin(
+      'Pago OptiChek con monto menor',
+      'Pago ' + pagoId + ' por $' + pago.transaction_amount + ' (esperado $' + precio + ')'
+    );
     return responder({ ok: false, nota: 'monto_incorrecto' });
   }
 
@@ -259,8 +382,17 @@ function procesarPago(pagoId, pid, token, precio, dias, origen) {
     return responder({ ok: true, nota: 'sin_cuenta' });
   }
 
+  if (activacionReciente(cuenta, marca)) {
+    return responder({ ok: true, nota: 'activacion_reciente', uid: cuenta.uid });
+  }
+
   var nueva = sumarDias(cuenta.vence, dias);
-  actualizarDoc(pid, 'tecnicos/' + cuenta.uid, { vence: nueva, estado: 'activa' });
+  actualizarDoc(pid, 'tecnicos/' + cuenta.uid, {
+    vence: nueva,
+    estado: 'activa',
+    ultima_activacion: new Date().toISOString(),
+    ultimo_pago: marca
+  });
   crearDoc(pid, 'pagos/' + marca, {
     uid: cuenta.uid,
     email: cuenta.email || emailPagador,
@@ -281,6 +413,15 @@ function procesarPago(pagoId, pid, token, precio, dias, origen) {
   );
 
   return responder({ ok: true, nota: 'acreditado', uid: cuenta.uid, vence: nueva });
+}
+
+// Evita acreditar dos veces la misma compra cuando Mercado Pago manda tanto la
+// notificacion de la order como la del pago.
+function activacionReciente(cuenta, marca) {
+  var ultima = Date.parse(cuenta.ultima_activacion || '');
+  if (!ultima) return false;
+  if (Date.now() - ultima > 15 * 60 * 1000) return false;
+  return !!cuenta.ultimo_pago && cuenta.ultimo_pago !== marca;
 }
 
 function firmaValida(e, secreto, dataId) {
@@ -323,11 +464,17 @@ function mpGet(ruta, token) {
   return datos;
 }
 
-function mpPost(ruta, cuerpo, token) {
+function mpPost(ruta, cuerpo, token, cabecerasExtra) {
+  var cabeceras = { Authorization: 'Bearer ' + token };
+  if (cabecerasExtra) {
+    Object.keys(cabecerasExtra).forEach(function (clave) {
+      cabeceras[clave] = cabecerasExtra[clave];
+    });
+  }
   var respuesta = UrlFetchApp.fetch('https://api.mercadopago.com' + ruta, {
     method: 'post',
     contentType: 'application/json',
-    headers: { Authorization: 'Bearer ' + token },
+    headers: cabeceras,
     payload: JSON.stringify(cuerpo),
     muteHttpExceptions: true
   });
@@ -364,7 +511,9 @@ function leerCuenta(pid, uid) {
   return {
     uid: uid,
     email: campoTexto(campos, 'email'),
-    vence: campoTexto(campos, 'vence')
+    vence: campoTexto(campos, 'vence'),
+    ultima_activacion: campoTexto(campos, 'ultima_activacion'),
+    ultimo_pago: campoTexto(campos, 'ultimo_pago')
   };
 }
 
@@ -399,7 +548,9 @@ function buscarCuentaPorEmail(pid, email) {
     return {
       uid: doc.name.split('/').pop(),
       email: campoTexto(campos, 'email'),
-      vence: campoTexto(campos, 'vence')
+      vence: campoTexto(campos, 'vence'),
+      ultima_activacion: campoTexto(campos, 'ultima_activacion'),
+      ultimo_pago: campoTexto(campos, 'ultimo_pago')
     };
   }
   return null;
@@ -499,4 +650,45 @@ function avisarAdmin(asunto, texto) {
       console.error('No se pudo enviar el Telegram: ' + error);
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostico (ejecutar a mano desde el editor de Apps Script)
+// ---------------------------------------------------------------------------
+
+function diagnosticoMP() {
+  var token = cfg('MP_ACCESS_TOKEN');
+  if (!token) {
+    Logger.log('Falta MP_ACCESS_TOKEN en las propiedades.');
+    return;
+  }
+  Logger.log('Token: ' + token.slice(0, 9) + '... (largo ' + token.length + ')');
+
+  var me = UrlFetchApp.fetch('https://api.mercadopago.com/users/me', {
+    headers: { Authorization: 'Bearer ' + token },
+    muteHttpExceptions: true
+  });
+  Logger.log('users/me ' + me.getResponseCode() + ': ' + me.getContentText().slice(0, 500));
+
+  var monto = '10.00';
+  var orden = {
+    type: 'online',
+    processing_mode: 'manual',
+    capture_mode: 'automatic_async',
+    total_amount: monto,
+    external_reference: 'diagnostico_optichek',
+    description: 'Prueba OptiChek',
+    items: [{ title: 'Prueba OptiChek', quantity: 1, unit_price: monto }]
+  };
+  var r = UrlFetchApp.fetch('https://api.mercadopago.com/v1/orders', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'X-Idempotency-Key': Utilities.getUuid()
+    },
+    payload: JSON.stringify(orden),
+    muteHttpExceptions: true
+  });
+  Logger.log('orders ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 800));
 }
