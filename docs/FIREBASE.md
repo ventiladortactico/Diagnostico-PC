@@ -264,7 +264,12 @@ Archivos listos para pegar:
    | `PUBLIC_URL` | recomendada | la URL `/exec` del paso 6 |
    | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | no | alertas por Telegram |
 
-5. **Implementar → Nueva implementación → Aplicación web**:
+5. **Implementar → Administrar implementaciones**:
+   - La primera vez: **Nueva implementación → Aplicación web**.
+   - Si ya existe una: tocá el lápiz (**Editar**) → **Versión: “Nueva
+     versión”** → **Implementar**. Así se conserva la misma URL `/exec` que ya
+     está compilada en el `.exe`. Si creás una implementación nueva, cambia la
+     URL y la app deja de encontrar el checkout.
    - *Ejecutar como*: **yo**.
    - *Quién tiene acceso*: **cualquier persona**.
    - Autorizá los permisos que pida Google (Firestore, envío de emails y
@@ -315,9 +320,12 @@ colección `pagos/{marca}` en Firestore.
 
 ### 7.5 Seguridad
 
-- El webhook valida `x-signature` con `MP_WEBHOOK_SECRET`.
-- Solo acredita órdenes en estado `processed` (o pagos `approved`), moneda `ARS`
-  y monto mayor o igual a `MP_PRICE`.
+- El webhook valida `x-signature` con `MP_WEBHOOK_SECRET` (acepta el `data.id`
+  tal cual o en minúsculas, porque las orders usan `ORD...`).
+- Solo acredita órdenes con `status: processed` y `status_detail: accredited`
+  (o `partially_refunded`), o pagos `approved`. Una order `processed` sin
+  acreditar, `failed`, `processing` o `canceled` no activa nada.
+- Verifica moneda `ARS` y monto mayor o igual a `MP_PRICE`.
 - Usa `pagos/{marca}` como marca de idempotencia: `orden_<id>` para orders y
   `pago_<id>` para pagos.
 - Si Mercado Pago manda la notificación de la order y la del pago casi juntas,

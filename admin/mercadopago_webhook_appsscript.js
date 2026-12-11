@@ -211,9 +211,10 @@ function recibirWebhook(e, params, cuerpo) {
   var topic = String(
     params.type || params.topic || cuerpo.type || cuerpo.topic || cuerpo.action || ''
   ).toLowerCase();
+  // El id del recurso viaja en data.id (webhooks nuevos) o en id (IPN viejo).
+  // Nunca uses el "id" del cuerpo: ese es el id del evento, no el del pago.
   var dataId = String(
-    params['data.id'] || params.id ||
-    (cuerpo.data && cuerpo.data.id) || cuerpo.id || ''
+    (cuerpo.data && cuerpo.data.id) || params['data.id'] || params.id || ''
   );
 
   if (!dataId) return responder({ ok: true, nota: 'sin_id' });
@@ -256,8 +257,19 @@ function procesarOrden(ordenId, pid, token, precio, dias) {
 
   var orden = mpGet('/v1/orders/' + encodeURIComponent(ordenId), token);
   var estado = String(orden.status || '');
-  if (estado !== 'processed') {
-    return responder({ ok: true, nota: 'orden_no_procesada', estado: estado });
+  var detalle = String(orden.status_detail || '');
+
+  // En Orders, status "processed" significa que la order se proceso, pero el
+  // detalle indica si el dinero se acredito. Sin este chequeo se activaria una
+  // cuenta con un pago rechazado.
+  if (estado !== 'processed' ||
+      (detalle && detalle !== 'accredited' && detalle !== 'partially_refunded')) {
+    return responder({
+      ok: true,
+      nota: 'orden_no_acreditada',
+      estado: estado,
+      detalle: detalle
+    });
   }
 
   var moneda = String(orden.currency || orden.currency_id || 'ARS').toUpperCase();
@@ -437,12 +449,19 @@ function firmaValida(e, secreto, dataId) {
   });
   if (!partes.ts || !partes.v1) return false;
 
-  var manifiesto = 'id:' + dataId + ';request-id:' + requestId + ';ts:' + partes.ts + ';';
-  var bytes = Utilities.computeHmacSha256Signature(manifiesto, secreto);
-  var hex = bytes.map(function (b) {
-    return ('0' + (b & 0xff).toString(16)).slice(-2);
-  }).join('');
-  return hex === partes.v1;
+  // Mercado Pago puede mandar el id en minusculas en la query y en mayusculas
+  // en el cuerpo (las orders usan ORD...). Se prueba con el id tal cual y en
+  // minusculas para no rechazar notificaciones validas.
+  var candidatos = [String(dataId), String(dataId).toLowerCase()];
+  for (var i = 0; i < candidatos.length; i++) {
+    var manifiesto = 'id:' + candidatos[i] + ';request-id:' + requestId + ';ts:' + partes.ts + ';';
+    var bytes = Utilities.computeHmacSha256Signature(manifiesto, secreto);
+    var hex = bytes.map(function (b) {
+      return ('0' + (b & 0xff).toString(16)).slice(-2);
+    }).join('');
+    if (hex === partes.v1) return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
