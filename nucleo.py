@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.31"
+VERSION = "3.32"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -722,6 +722,11 @@ def modo_manual():
     return bool(getattr(firebase_config, "MODO_MANUAL", False))
 
 
+def pago_automatico():
+    """True si el pago se acredita solo (checkout + webhook configurados)."""
+    return bool(getattr(firebase_config, "PAGO_AUTOMATICO", False))
+
+
 def canjear_clave(clave):
     if modo_manual():
         raise ValueError(
@@ -756,8 +761,41 @@ def guardar_tecnico(logo="", whatsapp=""):
 
 
 def url_pago():
-    """Devuelve la URL de pago. En modo manual es el link fijo de Mercado Pago."""
+    """Devuelve la URL de pago.
+
+    Con PAGO_AUTOMATICO usa el Web App que crea una preferencia por cuenta
+    (asi el pago queda asociado al UID). Sin el, usa el link fijo de Mercado Pago.
+    """
     if modo_manual():
+        destino = str(getattr(firebase_config, "URL_CHECKOUT", "") or "").strip()
+        if destino:
+            est = _estado_cuenta()
+            if not est["tecnico_id"]:
+                return firebase_config.LINK_PAGO
+            try:
+                resp = requests.post(
+                    destino,
+                    json={
+                        "action": "checkout",
+                        "uid": est["tecnico_id"],
+                        "email": est["email"],
+                    },
+                    timeout=30,
+                    verify=_ca_verify(),
+                )
+            except requests.RequestException:
+                raise ValueError(
+                    "No se pudo conectar con el sistema de pagos. Revisa tu conexion."
+                )
+            try:
+                datos = resp.json()
+            except ValueError:
+                datos = {}
+            url = str(datos.get("init_point") or "").strip()
+            if url:
+                return url
+            detalle = str(datos.get("error") or "").strip()
+            raise ValueError(detalle or "No se pudo preparar el pago.")
         return firebase_config.LINK_PAGO
     acceso = _fb_access_valido()
     resp = _fb_funcion("checkoutUser", acceso, {})

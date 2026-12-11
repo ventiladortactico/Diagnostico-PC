@@ -67,6 +67,8 @@ Variables no secretas (en `functions/.env`, copiar de `.env.example`):
 |---|---|---|
 | `MP_PRICE` | `29990` | Precio de la licencia anual en ARS |
 | `MP_POS_ID` | vacío | `external_pos_id` de la caja QR. Vacío = QR deshabilitado |
+| `TELEGRAM_BOT_TOKEN` | vacío | Opcional: bot para avisar cada pago acreditado |
+| `TELEGRAM_CHAT_ID` | vacío | Opcional: chat que recibe la alerta |
 
 ## 5. Desplegar (solo con Blaze)
 
@@ -96,6 +98,11 @@ Endpoints desplegados:
 
 El cliente paga por el link de Mercado Pago, te envía su email y vos corrés:
 
+> Si configuraste la **activación automática** (sección 7), no hace falta que el
+> cliente te mande el email ni que corras estos comandos: el webhook acredita el
+> pago solo. Los comandos quedan para pruebas, licencias gratis o pagos que no
+> se pudieron asociar a una cuenta.
+
 ```bat
 pip install -r admin/requirements-admin.txt
 set FIREBASE_SERVICE_ACCOUNT=C:\ruta\service-account.json
@@ -117,8 +124,9 @@ Para obtener la service account (no requiere Blaze):
 3. Guardalo fuera del repositorio y apuntá `FIREBASE_SERVICE_ACCOUNT` a esa ruta.
 
 Después, el cliente presiona **“Ya pagué, verificar”** en la app y se activa.
-El email de contacto y el link de pago se configuran en `firebase_config.py`
-(`CONTACTO_EMAIL`, `LINK_PAGO`, `PRECIO_TEXTO`).
+El email de contacto, el link de pago y la URL de activación automática se
+configuran en `firebase_config.py` (`CONTACTO_EMAIL`, `LINK_PAGO`,
+`PRECIO_TEXTO`, `URL_CHECKOUT`).
 
 ### Licencias de prueba gratis
 
@@ -202,7 +210,102 @@ python admin/generar_clave.py "Nombre del tecnico" 365
 La clave queda en `claves_activacion/{clave}` y se canjea desde *Modo técnico*.
 Esto requiere `MODO_MANUAL = False` y las funciones desplegadas.
 
-## 7. Webhook de Mercado Pago (solo con Blaze)
+## 7. Activación automática sin Blaze (Apps Script)
+
+Con Cloud Functions hace falta el plan Blaze. Si no querés habilitarlo, hay una
+alternativa **gratuita** con Google Apps Script: crea el checkout, recibe el
+webhook de Mercado Pago, acredita la licencia y te manda una alerta por email.
+
+Archivos listos para pegar:
+
+- `admin/mercadopago_webhook_appsscript.js` → código.
+- `admin/appsscript.json` → manifiesto (permisos y publicación como Web App).
+
+### 7.1 Crear el Web App
+
+1. Entrá a [script.google.com](https://script.google.com) con la cuenta dueña
+   del proyecto Firebase y creá un proyecto nuevo.
+2. **Configuración del proyecto** → activá **“Mostrar el archivo de manifiesto
+   `appsscript.json`”** y reemplazá su contenido por el de
+   `admin/appsscript.json`.
+3. Pegá `admin/mercadopago_webhook_appsscript.js` en `Código.gs`.
+4. En **Configuración del proyecto → Propiedades de la secuencia de comandos**,
+   cargá:
+
+   | Propiedad | Obligatoria | Ejemplo / default |
+   |---|---|---|
+   | `MP_ACCESS_TOKEN` | sí | `APP_USR-...` (Tus integraciones → Credenciales) |
+   | `MP_WEBHOOK_SECRET` | recomendada | clave secreta del webhook |
+   | `ADMIN_EMAIL` | sí | tu email para las alertas |
+   | `FIREBASE_PROJECT_ID` | no | `opticheck-934d0` |
+   | `MP_PRICE` | no | `29990` |
+   | `DIAS_LICENCIA` | no | `365` |
+   | `PUBLIC_URL` | recomendada | la URL `/exec` del paso 6 |
+   | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | no | alertas por Telegram |
+
+5. **Implementar → Nueva implementación → Aplicación web**:
+   - *Ejecutar como*: **yo**.
+   - *Quién tiene acceso*: **cualquier persona**.
+   - Autorizá los permisos que pida Google (Firestore, envío de emails y
+     llamadas externas).
+6. Copiá la URL que termina en `/exec` y guardala en la propiedad
+   `PUBLIC_URL`.
+
+### 7.2 Conectar la app
+
+En `firebase_config.py`, poné la URL del Web App:
+
+```python
+URL_CHECKOUT = "https://script.google.com/macros/s/XXXX/exec"
+```
+
+También se puede probar sin recompilar:
+
+```bat
+set OPTICHEK_URL_CHECKOUT=https://script.google.com/macros/s/XXXX/exec
+```
+
+Al estar configurada, `PAGO_AUTOMATICO` se activa solo:
+
+- cada cuenta paga con una preferencia propia (el pago queda ligado a su UID);
+- el webhook acredita `vence` y `estado: activa` en Firestore;
+- la app consulta cada 8 segundos mientras el diálogo está abierto y habilita
+  el modo técnico sin que el usuario haga nada;
+- te llega un email (y opcionalmente Telegram) con cuenta, monto y vencimiento;
+- si el pago no se puede asociar a una cuenta, te llega una alerta para
+  revisarlo a mano.
+
+Sin `URL_CHECKOUT`, la app sigue con el link fijo y la activación manual.
+
+### 7.3 Probar la detección automática sin pagar
+
+1. Abrí **Modo técnico** con una cuenta sin licencia (dejá el diálogo abierto).
+2. En otra ventana, activá la licencia a mano:
+
+   ```bat
+   node admin/herramientas/activar_tecnico_cli.js email@ejemplo.com 365
+   ```
+
+3. En menos de 10 segundos la app debe pasar sola a **Licencia activa**.
+
+Para probar el webhook real, hacé un pago de prueba con usuarios de prueba de
+Mercado Pago o un monto mínimo, y revisá **Apps Script → Ejecuciones** y la
+colección `pagos/{marca}` en Firestore.
+
+### 7.4 Seguridad
+
+- El webhook valida `x-signature` con `MP_WEBHOOK_SECRET`.
+- Solo acredita pagos con estado `approved`, moneda `ARS` y monto mayor o igual
+  a `MP_PRICE`.
+- Usa `pagos/{marca}` como marca de idempotencia: un mismo pago no se acredita
+  dos veces.
+- El token de Mercado Pago y el secreto viven solo en Apps Script, nunca en el
+  `.exe`.
+
+Si más adelante activás Blaze, poné `MODO_MANUAL = False`, desplegá las Cloud
+Functions y quitá `URL_CHECKOUT` para volver al backend propio.
+
+## 8. Webhook de Mercado Pago (solo con Blaze)
 
 En el panel de Mercado Pago, configurar la URL de notificación:
 
@@ -220,7 +323,7 @@ El webhook:
 - resuelve el técnico por `ordenes/{orderId}`, `metadata.tecnico_id` o
   `external_reference`.
 
-## 8. Estructura en Firestore
+## 9. Estructura en Firestore
 
 | Colección | Contenido |
 |---|---|
@@ -231,7 +334,7 @@ El webhook:
 | `pagos/{marca}` | Idempotencia de pagos (solo backend) |
 | `ordenes/{orderId}` | Mapa orden QR → técnico (solo backend) |
 
-## 9. Notas de seguridad
+## 10. Notas de seguridad
 
 - La API key de Firebase en `firebase_config.py` es pública por diseño; lo que
   protege los datos son las reglas de Firestore y las funciones.

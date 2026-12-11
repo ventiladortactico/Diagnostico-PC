@@ -9,6 +9,8 @@ Esta carpeta es solo para uso interno. **No se incluye en el ejecutable** ni en 
 | `Hacer_Tecnico.bat` | Activa una licencia de prueba usando `service-account.json`. |
 | `Hacer_Tecnico_Sin_Service_Account.bat` | Activa una licencia de prueba con la sesión de Firebase CLI. |
 | `herramientas/activar_tecnico_cli.js` | Script que usa `Hacer_Tecnico_Sin_Service_Account.bat`. |
+| `mercadopago_webhook_appsscript.js` | Webhook gratuito de Mercado Pago para Google Apps Script (sin Blaze). |
+| `appsscript.json` | Manifiesto del Web App de Apps Script (permisos y publicación). |
 | `requirements-admin.txt` | Dependencias de Python para las herramientas de administración. |
 
 ## Service account

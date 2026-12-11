@@ -1,0 +1,502 @@
+/**
+ * OptiChek - activacion automatica de pagos con Mercado Pago
+ * ==========================================================
+ *
+ * Este archivo se pega en un proyecto de Google Apps Script y se publica como
+ * "Web app". No necesita Blaze ni servidor propio.
+ *
+ * Hace tres cosas:
+ *   1. Crea una preferencia de pago por cada cuenta (el pago queda ligado al UID).
+ *   2. Recibe el webhook de Mercado Pago y valida la firma.
+ *   3. Si el pago esta aprobado, extiende la licencia en Firestore y avisa al
+ *      administrador por email (y opcionalmente por Telegram).
+ *
+ * Instalacion (detallada en docs/FIREBASE.md):
+ *   1. script.google.com -> Nuevo proyecto.
+ *   2. Configuracion del proyecto -> "Mostrar appsscript.json" y pegar el
+ *      manifiesto de admin/appsscript.json.
+ *   3. Pegar este archivo como Codigo.gs.
+ *   4. Configuracion del proyecto -> Propiedades de la secuencia de comandos:
+ *        MP_ACCESS_TOKEN    (obligatorio)
+ *        MP_WEBHOOK_SECRET  (recomendado)
+ *        ADMIN_EMAIL        (obligatorio para las alertas)
+ *        FIREBASE_PROJECT_ID (default: opticheck-934d0)
+ *        MP_PRICE           (default: 29990)
+ *        DIAS_LICENCIA      (default: 365)
+ *        PUBLIC_URL         (la URL /exec del despliegue, recomendado)
+ *        TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID (opcional)
+ *   5. Implementar -> Nueva implementacion -> Aplicacion web
+ *        Ejecutar como: yo
+ *        Quien tiene acceso: cualquier persona
+ *   6. Copiar la URL /exec en PUBLIC_URL y en firebase_config.py
+ *      (OPTICHEK_URL_CHECKOUT).
+ *
+ * Seguridad: el webhook solo acredita pagos "approved" de Mercado Pago. La
+ * creacion de checkout no expone datos: solo genera un link de pago para el UID
+ * indicado. El secreto del webhook evita notificaciones falsas.
+ */
+
+var ESTADOS_INACTIVOS = ['inactivo', 'inactiva', 'suspendido', 'suspendida', 'bloqueado', 'bloqueada', 'baja'];
+
+function cfg(nombre, porDefecto) {
+  var valor = PropertiesService.getScriptProperties().getProperty(nombre);
+  return valor === null || valor === '' ? (porDefecto || '') : valor;
+}
+
+function responder(obj, codigo) {
+  var salida = ContentService.createTextOutput(JSON.stringify(obj));
+  salida.setMimeType(ContentService.MimeType.JSON);
+  return salida;
+}
+
+function scriptUrl() {
+  return cfg('PUBLIC_URL') || ScriptApp.getService().getUrl();
+}
+
+function hoyISO() {
+  return Utilities.formatDate(new Date(), 'America/Argentina/Buenos_Aires', 'yyyy-MM-dd');
+}
+
+function sumarDias(vence, dias) {
+  var hoy = hoyISO();
+  var base = (vence && /^\d{4}-\d{2}-\d{2}$/.test(vence) && vence > hoy) ? vence : hoy;
+  var fecha = new Date(base + 'T12:00:00Z');
+  fecha.setUTCDate(fecha.getUTCDate() + Number(dias || 365));
+  return fecha.toISOString().slice(0, 10);
+}
+
+// ---------------------------------------------------------------------------
+// Entrada HTTP
+// ---------------------------------------------------------------------------
+
+function doGet(e) {
+  var params = (e && e.parameter) || {};
+
+  if (params.pago) {
+    return HtmlService.createHtmlOutput(paginaPago(params.pago));
+  }
+
+  return responder({
+    ok: true,
+    servicio: 'optichek-webhook',
+    version: '1.0',
+    ahora: new Date().toISOString()
+  });
+}
+
+function doPost(e) {
+  try {
+    var params = (e && e.parameter) || {};
+    var cuerpo = {};
+    if (e && e.postData && e.postData.contents) {
+      try { cuerpo = JSON.parse(e.postData.contents); } catch (ignorado) { cuerpo = {}; }
+    }
+
+    if (params.action === 'checkout' || cuerpo.action === 'checkout') {
+      return crearCheckout(params, cuerpo);
+    }
+
+    return recibirWebhook(e, params, cuerpo);
+  } catch (error) {
+    avisarAdmin(
+      'Error en el webhook de OptiChek',
+      'Ocurrio un error procesando una notificacion de Mercado Pago.\n\n' +
+        String(error) + '\n\n' +
+        (e && e.postData ? e.postData.contents : '')
+    );
+    return responder({ ok: false, error: String(error) });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Checkout por cuenta
+// ---------------------------------------------------------------------------
+
+function crearCheckout(params, cuerpo) {
+  var token = cfg('MP_ACCESS_TOKEN');
+  if (!token) return responder({ error: 'Falta configurar MP_ACCESS_TOKEN en Apps Script.' });
+
+  var uid = String(cuerpo.uid || params.uid || '').trim();
+  var email = String(cuerpo.email || params.email || '').trim();
+  if (!/^[A-Za-z0-9_-]{6,128}$/.test(uid)) {
+    return responder({ error: 'UID invalido.' });
+  }
+
+  var precio = Number(cfg('MP_PRICE', '29990'));
+  if (!(precio > 0)) return responder({ error: 'Precio invalido.' });
+
+  var url = scriptUrl();
+  var preferencia = {
+    items: [{
+      title: 'Suscripcion OptiChek - 1 anio',
+      quantity: 1,
+      currency_id: 'ARS',
+      unit_price: precio
+    }],
+    payer: email ? { email: email } : undefined,
+    external_reference: uid,
+    metadata: { tecnico_id: uid },
+    notification_url: url,
+    statement_descriptor: 'OPTICHEK',
+    back_urls: {
+      success: url + '?pago=ok',
+      pending: url + '?pago=pendiente',
+      failure: url + '?pago=error'
+    },
+    auto_return: 'approved'
+  };
+
+  var datos = mpPost('/checkout/preferences', preferencia, token);
+  var initPoint = datos.init_point || datos.sandbox_init_point;
+  if (!initPoint) {
+    return responder({ error: 'Mercado Pago no devolvio un link de pago.', detalle: datos });
+  }
+
+  return responder({ ok: true, init_point: initPoint, precio: precio });
+}
+
+function paginaPago(estado) {
+  var titulo = 'Pago recibido';
+  var texto = 'OptiChek se activa automaticamente. Volve a la app: en unos segundos vas a ver el modo tecnico habilitado.';
+  if (estado === 'error') {
+    titulo = 'El pago no se completo';
+    texto = 'Mercado Pago rechazo o cancelo el pago. Volve a OptiChek e intenta de nuevo.';
+  } else if (estado === 'pendiente') {
+    titulo = 'Pago pendiente';
+    texto = 'Mercado Pago todavia esta procesando el pago. Cuando se acredite, OptiChek se activa solo.';
+  }
+  return '<!doctype html><html lang="es"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>' + titulo + '</title>' +
+    '<style>body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#0b0f17;color:#f8fafc;' +
+    'display:flex;align-items:center;justify-content:center;min-height:100vh}' +
+    '.caja{background:#111827;border:1px solid #334155;border-radius:16px;padding:32px;max-width:440px;' +
+    'margin:20px;text-align:center}h1{font-size:22px;margin:0 0 12px;color:#3b82f6}' +
+    'p{color:#94a3b8;line-height:1.6;margin:0}</style></head><body><div class="caja">' +
+    '<h1>' + titulo + '</h1><p>' + texto + '</p></div></body></html>';
+}
+
+// ---------------------------------------------------------------------------
+// Webhook de Mercado Pago
+// ---------------------------------------------------------------------------
+
+function recibirWebhook(e, params, cuerpo) {
+  var token = cfg('MP_ACCESS_TOKEN');
+  if (!token) return responder({ ok: false, error: 'Falta configurar MP_ACCESS_TOKEN.' });
+
+  var secreto = cfg('MP_WEBHOOK_SECRET');
+  var topic = String(params.type || params.topic || cuerpo.type || cuerpo.topic || cuerpo.action || '');
+  var dataId = String(
+    params['data.id'] || params.id ||
+    (cuerpo.data && cuerpo.data.id) || cuerpo.id || ''
+  );
+
+  if (!dataId) return responder({ ok: true, nota: 'sin_id' });
+
+  if (secreto && !firmaValida(e, secreto, dataId)) {
+    return responder({ ok: false, error: 'FIRMA_INVALIDA' });
+  }
+
+  var pid = cfg('FIREBASE_PROJECT_ID', 'opticheck-934d0');
+  var precio = Number(cfg('MP_PRICE', '29990'));
+  var dias = Number(cfg('DIAS_LICENCIA', '365'));
+
+  if (topic.indexOf('merchant_order') === 0 || topic.indexOf('order') === 0) {
+    var orden = mpGet('/merchant_orders/' + encodeURIComponent(dataId), token);
+    var pagos = (orden && orden.payments) || [];
+    for (var i = 0; i < pagos.length; i++) {
+      if (pagos[i] && pagos[i].status === 'approved') {
+        return procesarPago(String(pagos[i].id), pid, token, precio, dias, 'orden');
+      }
+    }
+    return responder({ ok: true, nota: 'orden_sin_pago' });
+  }
+
+  // Por defecto se procesa como pago (payment.created / payment.updated).
+  return procesarPago(dataId, pid, token, precio, dias, 'checkout');
+}
+
+function procesarPago(pagoId, pid, token, precio, dias, origen) {
+  if (!pagoId) return responder({ ok: true, nota: 'sin_pago' });
+
+  var pago = mpGet('/v1/payments/' + encodeURIComponent(pagoId), token);
+  if (!pago || String(pago.status) !== 'approved') {
+    return responder({ ok: true, nota: 'no_aprobado', estado: pago && pago.status });
+  }
+  if (pago.currency_id && String(pago.currency_id).toUpperCase() !== 'ARS') {
+    avisarAdmin('Pago OptiChek en otra moneda', 'Pago ' + pagoId + ' en ' + pago.currency_id);
+    return responder({ ok: false, nota: 'moneda_incorrecta' });
+  }
+  if (precio > 0 && Number(pago.transaction_amount) + 0.01 < precio) {
+    avisarAdmin('Pago OptiChek con monto menor', 'Pago ' + pagoId + ' por $' + pago.transaction_amount + ' (esperado $' + precio + ')');
+    return responder({ ok: false, nota: 'monto_incorrecto' });
+  }
+
+  var marca = 'pago_' + pagoId;
+  if (existeDoc(pid, 'pagos/' + marca)) {
+    return responder({ ok: true, nota: 'ya_acreditado' });
+  }
+
+  var uid = String(
+    (pago.metadata && pago.metadata.tecnico_id) || pago.external_reference || ''
+  );
+  if (uid.indexOf('oc_') === 0) uid = '';
+  var emailPagador = String((pago.payer && pago.payer.email) || '');
+
+  var cuenta = null;
+  if (uid) cuenta = leerCuenta(pid, uid);
+  if (!cuenta && emailPagador) cuenta = buscarCuentaPorEmail(pid, emailPagador);
+
+  if (!cuenta) {
+    avisarAdmin(
+      'Pago OptiChek sin cuenta asociada',
+      'Se acredito un pago pero no pudimos encontrar la cuenta.\n\n' +
+        'Pagador: ' + (emailPagador || '(sin email)') + '\n' +
+        'Monto: $' + pago.transaction_amount + '\n' +
+        'Pago ID: ' + pagoId + '\n\n' +
+        'Revisalo en Mercado Pago y activa la cuenta a mano si corresponde.'
+    );
+    return responder({ ok: true, nota: 'sin_cuenta' });
+  }
+
+  var nueva = sumarDias(cuenta.vence, dias);
+  actualizarDoc(pid, 'tecnicos/' + cuenta.uid, { vence: nueva, estado: 'activa' });
+  crearDoc(pid, 'pagos/' + marca, {
+    uid: cuenta.uid,
+    email: cuenta.email || emailPagador,
+    monto: Number(pago.transaction_amount) || 0,
+    origen: origen,
+    pago_id: pagoId,
+    creado: new Date().toISOString()
+  });
+
+  avisarAdmin(
+    'Pago OptiChek acreditado',
+    'Cuenta: ' + (cuenta.email || cuenta.uid) + '\n' +
+      'Monto: $' + Number(pago.transaction_amount || 0).toLocaleString('es-AR') + '\n' +
+      'Vence: ' + nueva + '\n' +
+      'Pago ID: ' + pagoId + '\n' +
+      'Origen: ' + origen + '\n' +
+      'Activacion: automatica'
+  );
+
+  return responder({ ok: true, nota: 'acreditado', uid: cuenta.uid, vence: nueva });
+}
+
+function firmaValida(e, secreto, dataId) {
+  var cabeceras = (e && e.headers) || {};
+  var firma = cabeceras['x-signature'] || cabeceras['X-Signature'] || '';
+  var requestId = cabeceras['x-request-id'] || cabeceras['X-Request-Id'] || '';
+  if (!firma) return false;
+
+  var partes = {};
+  firma.split(',').forEach(function (trozo) {
+    var i = trozo.indexOf('=');
+    if (i > 0) partes[trozo.slice(0, i).trim()] = trozo.slice(i + 1).trim();
+  });
+  if (!partes.ts || !partes.v1) return false;
+
+  var manifiesto = 'id:' + dataId + ';request-id:' + requestId + ';ts:' + partes.ts + ';';
+  var bytes = Utilities.computeHmacSha256Signature(manifiesto, secreto);
+  var hex = bytes.map(function (b) {
+    return ('0' + (b & 0xff).toString(16)).slice(-2);
+  }).join('');
+  return hex === partes.v1;
+}
+
+// ---------------------------------------------------------------------------
+// Mercado Pago
+// ---------------------------------------------------------------------------
+
+function mpGet(ruta, token) {
+  var respuesta = UrlFetchApp.fetch('https://api.mercadopago.com' + ruta, {
+    method: 'get',
+    headers: { Authorization: 'Bearer ' + token },
+    muteHttpExceptions: true
+  });
+  var texto = respuesta.getContentText();
+  var datos = {};
+  try { datos = JSON.parse(texto); } catch (ignorado) { datos = { raw: texto }; }
+  if (respuesta.getResponseCode() >= 300) {
+    throw new Error('Mercado Pago ' + respuesta.getResponseCode() + ': ' + texto.slice(0, 300));
+  }
+  return datos;
+}
+
+function mpPost(ruta, cuerpo, token) {
+  var respuesta = UrlFetchApp.fetch('https://api.mercadopago.com' + ruta, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + token },
+    payload: JSON.stringify(cuerpo),
+    muteHttpExceptions: true
+  });
+  var texto = respuesta.getContentText();
+  var datos = {};
+  try { datos = JSON.parse(texto); } catch (ignorado) { datos = { raw: texto }; }
+  if (respuesta.getResponseCode() >= 300) {
+    throw new Error('Mercado Pago ' + respuesta.getResponseCode() + ': ' + texto.slice(0, 500));
+  }
+  return datos;
+}
+
+// ---------------------------------------------------------------------------
+// Firestore (REST con el token del dueno del proyecto, sin service account)
+// ---------------------------------------------------------------------------
+
+function fsBase(pid) {
+  return 'https://firestore.googleapis.com/v1/projects/' + pid + '/databases/(default)/documents/';
+}
+
+function fsCabeceras() {
+  return { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+}
+
+function leerCuenta(pid, uid) {
+  var respuesta = UrlFetchApp.fetch(fsBase(pid) + 'tecnicos/' + encodeURIComponent(uid), {
+    method: 'get',
+    headers: fsCabeceras(),
+    muteHttpExceptions: true
+  });
+  if (respuesta.getResponseCode() !== 200) return null;
+  var doc = JSON.parse(respuesta.getContentText());
+  var campos = doc.fields || {};
+  return {
+    uid: uid,
+    email: campoTexto(campos, 'email'),
+    vence: campoTexto(campos, 'vence')
+  };
+}
+
+function buscarCuentaPorEmail(pid, email) {
+  if (!email) return null;
+  var consulta = {
+    structuredQuery: {
+      from: [{ collectionId: 'tecnicos' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'email' },
+          op: 'EQUAL',
+          value: { stringValue: email }
+        }
+      },
+      limit: 1
+    }
+  };
+  var respuesta = UrlFetchApp.fetch(fsBase(pid) + ':runQuery', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: fsCabeceras(),
+    payload: JSON.stringify(consulta),
+    muteHttpExceptions: true
+  });
+  if (respuesta.getResponseCode() !== 200) return null;
+  var filas = JSON.parse(respuesta.getContentText()) || [];
+  for (var i = 0; i < filas.length; i++) {
+    var doc = filas[i] && filas[i].document;
+    if (!doc) continue;
+    var campos = doc.fields || {};
+    return {
+      uid: doc.name.split('/').pop(),
+      email: campoTexto(campos, 'email'),
+      vence: campoTexto(campos, 'vence')
+    };
+  }
+  return null;
+}
+
+function existeDoc(pid, ruta) {
+  var respuesta = UrlFetchApp.fetch(fsBase(pid) + ruta, {
+    method: 'get',
+    headers: fsCabeceras(),
+    muteHttpExceptions: true
+  });
+  return respuesta.getResponseCode() === 200;
+}
+
+function actualizarDoc(pid, ruta, valores) {
+  var campos = valoresAFirestore(valores);
+  var mascara = Object.keys(valores).map(function (clave) {
+    return 'updateMask.fieldPaths=' + encodeURIComponent(clave);
+  }).join('&');
+  var respuesta = UrlFetchApp.fetch(fsBase(pid) + ruta + '?' + mascara, {
+    method: 'patch',
+    contentType: 'application/json',
+    headers: fsCabeceras(),
+    payload: JSON.stringify({ fields: campos }),
+    muteHttpExceptions: true
+  });
+  if (respuesta.getResponseCode() >= 300) {
+    throw new Error('Firestore update ' + respuesta.getResponseCode() + ': ' + respuesta.getContentText().slice(0, 300));
+  }
+}
+
+function crearDoc(pid, ruta, valores) {
+  var respuesta = UrlFetchApp.fetch(fsBase(pid) + ruta, {
+    method: 'patch',
+    contentType: 'application/json',
+    headers: fsCabeceras(),
+    payload: JSON.stringify({ fields: valoresAFirestore(valores) }),
+    muteHttpExceptions: true
+  });
+  if (respuesta.getResponseCode() >= 300) {
+    throw new Error('Firestore create ' + respuesta.getResponseCode() + ': ' + respuesta.getContentText().slice(0, 300));
+  }
+}
+
+function valoresAFirestore(valores) {
+  var campos = {};
+  Object.keys(valores).forEach(function (clave) {
+    var valor = valores[clave];
+    if (typeof valor === 'number') {
+      campos[clave] = { doubleValue: valor };
+    } else if (typeof valor === 'boolean') {
+      campos[clave] = { booleanValue: valor };
+    } else {
+      campos[clave] = { stringValue: String(valor === null || valor === undefined ? '' : valor) };
+    }
+  });
+  return campos;
+}
+
+function campoTexto(campos, nombre) {
+  var campo = campos[nombre];
+  if (!campo) return '';
+  if (campo.stringValue !== undefined) return String(campo.stringValue);
+  if (campo.timestampValue !== undefined) return String(campo.timestampValue).slice(0, 10);
+  return '';
+}
+
+// ---------------------------------------------------------------------------
+// Alertas al administrador
+// ---------------------------------------------------------------------------
+
+function avisarAdmin(asunto, texto) {
+  var email = cfg('ADMIN_EMAIL');
+  if (email) {
+    try {
+      MailApp.sendEmail(email, asunto, texto);
+    } catch (error) {
+      console.error('No se pudo enviar el email: ' + error);
+    }
+  }
+
+  var tokenTelegram = cfg('TELEGRAM_BOT_TOKEN');
+  var chatTelegram = cfg('TELEGRAM_CHAT_ID');
+  if (tokenTelegram && chatTelegram) {
+    try {
+      UrlFetchApp.fetch('https://api.telegram.org/bot' + tokenTelegram + '/sendMessage', {
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify({
+          chat_id: chatTelegram,
+          text: asunto + '\n\n' + texto,
+          disable_web_page_preview: true
+        }),
+        muteHttpExceptions: true
+      });
+    } catch (error) {
+      console.error('No se pudo enviar el Telegram: ' + error);
+    }
+  }
+}

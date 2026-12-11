@@ -22,11 +22,36 @@ REGION = os.environ.get("OPTICHEK_FIREBASE_REGION", "southamerica-east1")
 #         licencia a mano con activar_licencia.py.
 # False = con Cloud Functions desplegadas: pago automatico con tarjeta/QR y
 #         canje de claves desde la app.
-MODO_MANUAL = True
+# Se puede probar sin recompilar:
+#     set OPTICHEK_MODO_MANUAL=0
+MODO_MANUAL = os.environ.get("OPTICHEK_MODO_MANUAL", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
 
 LINK_PAGO = os.environ.get("OPTICHEK_LINK_PAGO", "https://mpago.li/2w4jF47")
 PRECIO_TEXTO = os.environ.get("OPTICHEK_PRECIO_TEXTO", "$29.990")
 CONTACTO_EMAIL = os.environ.get("OPTICHEK_CONTACTO_EMAIL", "joaquinsalgueiro15@gmail.com")
+
+# --- Activacion automatica ------------------------------------------------
+# URL del Web App de Google Apps Script que crea el checkout de Mercado Pago
+# y recibe el webhook (ver docs/FIREBASE.md). Si esta vacia, la app usa el
+# LINK_PAGO fijo y la activacion sigue siendo manual.
+#
+# Cuando esta configurada:
+#   - cada cuenta paga con su propia preferencia (el pago queda asociado a su UID);
+#   - el webhook acredita la licencia solo;
+#   - la app detecta la activacion y habilita el modo tecnico sin intervencion.
+URL_CHECKOUT = os.environ.get("OPTICHEK_URL_CHECKOUT", "").strip()
+
+_auto_env = os.environ.get("OPTICHEK_PAGO_AUTOMATICO", "").strip().lower()
+PAGO_AUTOMATICO = (
+    ((not MODO_MANUAL) or bool(URL_CHECKOUT))
+    if not _auto_env
+    else _auto_env not in ("0", "false", "no", "off")
+)
 
 
 def configurado():

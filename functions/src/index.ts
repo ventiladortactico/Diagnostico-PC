@@ -30,6 +30,9 @@ const MP_ACCESS_TOKEN = defineSecret("MP_ACCESS_TOKEN");
 const MP_WEBHOOK_SECRET = defineSecret("MP_WEBHOOK_SECRET");
 const MP_PRICE = defineString("MP_PRICE", { default: "29990" });
 const MP_POS_ID = defineString("MP_POS_ID", { default: "" });
+// Opcionales: si estan cargados en functions/.env, se avisa al admin por Telegram.
+const TELEGRAM_BOT_TOKEN = defineString("TELEGRAM_BOT_TOKEN", { default: "" });
+const TELEGRAM_CHAT_ID = defineString("TELEGRAM_CHAT_ID", { default: "" });
 
 function projectId(): string {
   return process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || "opticheck-934d0";
@@ -65,6 +68,46 @@ async function mp(path: string, body?: any, extraHeaders?: Record<string, string
     console.error("Mercado Pago error", r.status, texto.slice(0, 1000));
   }
   return datos;
+}
+
+async function avisarPago(uid: string, monto: number, origen: string): Promise<void> {
+  const tokenTelegram = TELEGRAM_BOT_TOKEN.value();
+  const chatTelegram = TELEGRAM_CHAT_ID.value();
+  if (!tokenTelegram || !chatTelegram) return;
+  let email = uid;
+  let vence = "";
+  try {
+    const snap = await db.doc(`tecnicos/${uid}`).get();
+    email = String(snap.get("email") || uid);
+    vence = String(snap.get("vence") || "");
+  } catch (e) {
+    console.error("avisarPago perfil", e);
+  }
+  const texto = [
+    `Pago acreditado (${origen})`,
+    `Cuenta: ${email}`,
+    `Monto: $${Number(monto || 0).toLocaleString("es-AR")}`,
+    `Vence: ${vence || "(sin fecha)"}`,
+  ].join("\n");
+  try {
+    const r = await fetch(
+      `https://api.telegram.org/bot${tokenTelegram}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatTelegram,
+          text: texto,
+          disable_web_page_preview: true,
+        }),
+      },
+    );
+    if (!r.ok) {
+      console.error("Telegram", r.status, (await r.text()).slice(0, 300));
+    }
+  } catch (e) {
+    console.error("Telegram", e);
+  }
 }
 
 function sumarDias(fecha: string, dias: number): string {
@@ -154,7 +197,7 @@ async function acreditarLicencia(uid: string, marca: string, monto: number): Pro
       monto,
       creado_en: FieldValue.serverTimestamp(),
     });
-    tx.update(tecRef, { vence: nueva });
+    tx.update(tecRef, { vence: nueva, estado: "activa" });
     tx.set(db.collection("suscripciones").doc(), {
       tecnico_id: uid,
       vence: nueva,
@@ -202,7 +245,7 @@ export const canjearClave = onRequest(
           canjeada_por: uid,
           canjeada_en: FieldValue.serverTimestamp(),
         });
-        tx.update(tecRef, { vence: nuevaFecha });
+        tx.update(tecRef, { vence: nuevaFecha, estado: "activa" });
         tx.set(db.collection("suscripciones").doc(), {
           tecnico_id: uid,
           vence: nuevaFecha,
@@ -342,6 +385,10 @@ export const mpWebhook = onRequest(
       if (pago.status !== "approved") {
         return enviar(res, 200, { ok: true, nota: "no_aprobado" });
       }
+      if (pago.currency_id && String(pago.currency_id).toUpperCase() !== "ARS") {
+        console.error("Pago en moneda distinta a ARS", pagoId, pago.currency_id);
+        return enviar(res, 200, { ok: false, nota: "moneda_incorrecta" });
+      }
 
       const uid = String(pago?.metadata?.tecnico_id || pago?.external_reference || "");
       if (!uid) return enviar(res, 200, { ok: false, nota: "sin_referencia" });
@@ -356,6 +403,9 @@ export const mpWebhook = onRequest(
       const marca = `pago_${pagoId}`;
       try {
         const nuevo = await acreditarLicencia(uid, marca, Number(pago.transaction_amount) || 0);
+        if (nuevo) {
+          await avisarPago(uid, Number(pago.transaction_amount) || 0, "tarjeta / checkout");
+        }
         return enviar(res, 200, { ok: true, nota: nuevo ? "acreditado" : "ya_acreditado" });
       } catch (e: any) {
         if (String(e?.message || "") === "TECNICO_NO_EXISTE") {
@@ -404,6 +454,9 @@ export const mpWebhook = onRequest(
       const marca = pagos.length > 0 && pagos[0].id ? `pago_${pagos[0].id}` : `order_${orderId}`;
       try {
         const nuevo = await acreditarLicencia(uid, marca, Number(order.total_amount) || 0);
+        if (nuevo) {
+          await avisarPago(uid, Number(order.total_amount) || 0, "QR / orden");
+        }
         return enviar(res, 200, { ok: true, nota: nuevo ? "acreditado" : "ya_acreditado" });
       } catch (e: any) {
         if (String(e?.message || "") === "TECNICO_NO_EXISTE") {
@@ -422,14 +475,14 @@ export const pagoResultado = onRequest(
   { region: REGION, cors: false },
   async (req, res) => {
     const estado = String(req.query.status || req.query.collection_status || "");
-    let titulo = "Pago recibido";
-    let texto = 'Ya podes volver a OptiChek y presionar "Ya pague, verificar".';
+    let titulo = "Pago acreditado";
+    let texto = "OptiChek se activa automáticamente. Volvé a la app: en unos segundos vas a ver el modo técnico habilitado.";
     if (estado === "failure" || estado === "rejected") {
-      titulo = "El pago no se completo";
-      texto = "Mercado Pago rechazo o cancelo el pago. Volve a OptiChek e intenta de nuevo.";
+      titulo = "El pago no se completó";
+      texto = "Mercado Pago rechazó o canceló el pago. Volvé a OptiChek e intentá de nuevo.";
     } else if (estado === "pending" || estado === "in_process") {
       titulo = "Pago pendiente";
-      texto = 'Mercado Pago todavia esta procesando el pago. Cuando se acredite, presiona "Ya pague, verificar" en OptiChek.';
+      texto = "Mercado Pago todavía está procesando el pago. Cuando se acredite, OptiChek se activa solo.";
     }
     res.status(200).send(`<!doctype html>
 <html lang="es">

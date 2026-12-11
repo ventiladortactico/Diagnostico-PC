@@ -1,4 +1,5 @@
 import os
+import queue
 import threading
 import traceback
 import webbrowser
@@ -225,7 +226,11 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             text=(
                 "Con tu cuenta de tecnico generas PDFs con tu logo y WhatsApp.\n"
                 + (
-                    "Paga la licencia y el creador activa tu cuenta."
+                    (
+                        "Paga la licencia y tu cuenta se activa sola."
+                        if nucleo.pago_automatico()
+                        else "Paga la licencia y el creador activa tu cuenta."
+                    )
                     if nucleo.modo_manual()
                     else "El creador de OptiChek te da la clave de activacion al pagar."
                 )
@@ -237,9 +242,14 @@ class DialogoModoTecnico(ctk.CTkToplevel):
 
         self.cuerpo = ctk.CTkFrame(self, fg_color="transparent")
         self.cuerpo.pack(fill="both", expand=True, padx=36)
+        self._poll_activo = False
+        self._poll_intentos = 0
+        self._poll_cola = None
+        self._poll_job = None
         self._vista_licencia()
 
     def _renovar(self):
+        self._detener_poll()
         for w in self.cuerpo.winfo_children():
             w.destroy()
         self._vista_licencia()
@@ -354,6 +364,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         ).pack(fill="x", pady=(6, 2))
 
         manual = nucleo.modo_manual()
+        auto = nucleo.pago_automatico()
         inactiva = nucleo.cuenta_inactiva(estado.get("estado"))
         if manual:
             if inactiva:
@@ -371,29 +382,44 @@ class DialogoModoTecnico(ctk.CTkToplevel):
                 self.cuerpo, text=f"Licencia anual: {firebase_config.PRECIO_TEXTO}",
                 font=("Segoe UI", 15, "bold"), text_color=ACENTO, anchor="w",
             ).pack(fill="x", pady=(10, 2))
-            ctk.CTkLabel(
-                self.cuerpo,
-                text=(
+            if auto:
+                pasos = (
+                    "1) Paga con el boton de abajo.\n"
+                    "2) Cuando Mercado Pago confirme el pago, tu cuenta se activa sola.\n"
+                    "3) No hace falta enviar tu email: la app detecta el pago automaticamente."
+                )
+            else:
+                pasos = (
                     "1) Paga con el boton de abajo.\n"
                     "2) Envia tu email de cuenta al creador:\n"
                     f"{firebase_config.CONTACTO_EMAIL}\n"
                     "3) Cuando te confirme, presiona 'Ya pague, verificar'."
-                ),
+                )
+            ctk.CTkLabel(
+                self.cuerpo,
+                text=pasos,
                 font=("Segoe UI", 12), text_color=GRIS, justify="left", wraplength=440,
             ).pack(fill="x", pady=(2, 4))
             ctk.CTkLabel(
                 self.cuerpo, text=estado["email"], font=("Segoe UI", 13, "bold"),
                 text_color=TEXTO, anchor="w",
             ).pack(fill="x")
-            ctk.CTkButton(
-                self.cuerpo, text="Copiar mi email", height=28,
-                fg_color="transparent", text_color=GRIS, command=self._copiar_email,
-            ).pack(fill="x", pady=(2, 6))
+            if not auto:
+                ctk.CTkButton(
+                    self.cuerpo, text="Copiar mi email", height=28,
+                    fg_color="transparent", text_color=GRIS, command=self._copiar_email,
+                ).pack(fill="x", pady=(2, 6))
             ctk.CTkButton(
                 self.cuerpo, text="Pagar licencia (Mercado Pago)", height=38,
                 font=("Segoe UI", 14, "bold"), fg_color=ACENTO,
                 command=self._pagar,
             ).pack(fill="x", pady=(2, 6))
+            if auto:
+                ctk.CTkLabel(
+                    self.cuerpo,
+                    text="Buscando el pago automaticamente...",
+                    font=("Segoe UI", 11), text_color=TEXTO3,
+                ).pack(fill="x", pady=(0, 2))
         else:
             if inactiva:
                 msj = "Tu cuenta esta inactiva. Contacta al creador para reactivarla."
@@ -428,13 +454,15 @@ class DialogoModoTecnico(ctk.CTkToplevel):
 
         botones_fin = ctk.CTkFrame(self.cuerpo, fg_color="transparent")
         botones_fin.pack(fill="x", pady=(0, 4))
-        ctk.CTkButton(botones_fin, text="Ya pague, verificar", height=30,
+        ctk.CTkButton(botones_fin, text=("Verificar ahora" if auto else "Ya pague, verificar"), height=30,
                       fg_color="transparent", border_width=1, border_color=BORDE,
                       text_color=TEXTO, command=self._verificar_pago).pack(side="left", expand=True, fill="x", padx=(0, 6))
         ctk.CTkButton(botones_fin, text="Cerrar sesion", height=30,
                       fg_color="transparent", border_width=1, border_color=BORDE,
                       text_color=ROJO, command=self._cerrar).pack(side="left", expand=True, fill="x", padx=(6, 0))
         self.bind("<Return>", lambda e: self._verificar_pago() if manual else self._canjear())
+        if auto:
+            self.after(1500, self._iniciar_poll)
 
     def _copiar_email(self):
         email = nucleo._estado_cuenta().get("email", "")
@@ -554,7 +582,16 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         import webbrowser
 
         webbrowser.open(url)
-        if nucleo.modo_manual():
+        if nucleo.pago_automatico():
+            self.lbl_error.configure(
+                text=(
+                    "Se abrio Mercado Pago. Cuando el pago se acredite, esta "
+                    "ventana se activa sola en unos segundos."
+                ),
+                text_color=VERDE,
+            )
+            self.after(1200, self._iniciar_poll)
+        elif nucleo.modo_manual():
             email = nucleo._estado_cuenta().get("email", "")
             self.lbl_error.configure(
                 text=(
@@ -632,6 +669,14 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self._renovar()
             self.master._actualizar_titulo()
             self.lbl_error.configure(text="Licencia activa. Modo tecnico habilitado.", text_color=VERDE)
+        elif nucleo.pago_automatico():
+            self.lbl_error.configure(
+                text=(
+                    "Todavia no vemos el pago. Espera unos segundos: la app lo "
+                    "detecta sola y activa el modo tecnico."
+                ),
+                text_color=TEXTO2,
+            )
         elif nucleo.modo_manual():
             self.lbl_error.configure(
                 text=(
@@ -644,6 +689,86 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self.lbl_error.configure(
                 text="Todavia no se confirma el pago. Espera unos segundos y volve a intentar.", text_color=TEXTO2
             )
+
+    def _vivo(self):
+        try:
+            return bool(self.winfo_exists())
+        except Exception:
+            return False
+
+    def _iniciar_poll(self):
+        """Empieza a consultar el estado del pago sin bloquear la interfaz."""
+        if not self._vivo() or not nucleo.pago_automatico():
+            return
+        if nucleo.tecnico_licenciado():
+            return
+        if getattr(self, "_poll_activo", False):
+            return
+        self._poll_activo = True
+        self._poll_intentos = 0
+        self._poll_cola = queue.Queue()
+        self._poll_trabajar()
+
+    def _detener_poll(self):
+        self._poll_activo = False
+        if getattr(self, "_poll_job", None):
+            try:
+                self.after_cancel(self._poll_job)
+            except Exception:
+                pass
+            self._poll_job = None
+
+    def _poll_trabajar(self):
+        if not self._poll_activo or not self._vivo():
+            return
+
+        def tarea():
+            try:
+                nucleo.estado_pago()
+                self._poll_cola.put(("ok", None))
+            except Exception as e:
+                self._poll_cola.put(("error", str(e)))
+
+        threading.Thread(target=tarea, daemon=True).start()
+        self._poll_job = self.after(400, self._poll_revisar)
+
+    def _poll_revisar(self):
+        if not self._poll_activo or not self._vivo():
+            return
+        try:
+            _estado, error = self._poll_cola.get_nowait()
+        except queue.Empty:
+            self._poll_job = self.after(400, self._poll_revisar)
+            return
+        if error:
+            self._poll_intentos += 1
+            if self._poll_intentos < 5:
+                self._poll_job = self.after(8000, self._poll_trabajar)
+                return
+            self._detener_poll()
+            self.lbl_error.configure(text=error, text_color=ROJO)
+            return
+        self._poll_intentos += 1
+        if nucleo.tecnico_licenciado():
+            self._detener_poll()
+            self._renovar()
+            self.master._actualizar_titulo()
+            self.lbl_error.configure(
+                text="Pago acreditado. Modo tecnico habilitado automaticamente.",
+                text_color=VERDE,
+            )
+            return
+        if self._poll_intentos >= 75:
+            self._detener_poll()
+            self.lbl_error.configure(
+                text=(
+                    "Todavia no vemos el pago. Si ya pagaste, espera un minuto y "
+                    "presiona 'Verificar ahora'."
+                ),
+                text_color=TEXTO2,
+            )
+            return
+        self._poll_job = self.after(8000, self._poll_trabajar)
 
     def _cerrar(self):
         nucleo.cerrar_cuenta()

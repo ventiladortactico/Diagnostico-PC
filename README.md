@@ -18,7 +18,7 @@ La versión gratuita genera todos los informes. Si sos **técnico de reparación
 
 - Licencia de técnico (un solo pago): **$29.990**
 - Pagás acá: [https://mpago.li/2w4jF47](https://mpago.li/2w4jF47)
-- Después de pagar, enviá tu email de cuenta al creador desde la app. Cuando la active, presioná **“Ya pagué, verificar”**.
+- Con la **activación automática** configurada, la cuenta se habilita sola cuando Mercado Pago confirma el pago (ver [`docs/FIREBASE.md`](docs/FIREBASE.md)). Sin ella, enviá tu email de cuenta al creador desde la app y presioná **“Ya pagué, verificar”**.
 
 ## Qué hace
 
@@ -29,6 +29,7 @@ La versión gratuita genera todos los informes. Si sos **técnico de reparación
 - **Informe PDF doble**: primera página simple para el cliente + páginas técnicas con todo el detalle. Se guarda automáticamente en la carpeta *Descargas*.
 - **Historial por servicio**: cada cliente es un servicio (`SRV-FECHA-NNN`) con su propio historial numerado de escaneos. Podés nombrar cada escaneo (ej: "Limpieza inicial") o dejar el número automático.
 - **Comparación antes/después**: elegís dos escaneos cualquiera del servicio y genera un PDF de diferencias que distingue *qué cambió* de *qué significa* (mejoró/empeoró), incluyendo evolución del diagnóstico (hallazgos resueltos, nuevos y persistentes). La comparación queda guardada en el historial del servicio y se puede volver a abrir o regenerar.
+- **Pago automático**: si configurás el webhook gratuito de Apps Script, Mercado Pago acredita la licencia y la app habilita el modo técnico sola, sin enviar emails ni esperar confirmación.
 - **Escaneos locales**: los datos de los escaneos, servicios y PDFs nunca salen de la PC. Se guardan en una carpeta `servicios\` junto al ejecutable. Solo la cuenta del técnico y su licencia se validan contra el servidor (Firebase).
 - **Reparación asistida** (modo técnico): SFC, DISM y reset de red con progreso y resultado. DISM puede usar un **ISO de Windows** como origen si falla con el error `0x800f0915` (Windows no encuentra los archivos de reparación).
 
@@ -102,7 +103,9 @@ El ejecutable queda en `dist\OptiChek.exe`. Requiere Python 3.12+.
 | `nucleo.py` | Motor: escaneo (WMI/psutil), diagnóstico, historial, informes HTML/PDF, cuentas y licencias |
 | `diagnostico.py` | Interfaz gráfica (CustomTkinter) |
 | `firebase_config.py` | Configuración pública de Firebase (API key web, proyecto, región) |
-| `functions/` | Cloud Functions: canje de claves, checkout y webhook de Mercado Pago |
+| `functions/` | Cloud Functions: canje de claves, checkout y webhook de Mercado Pago (opcional, requiere Blaze) |
+| `admin/mercadopago_webhook_appsscript.js` | Webhook gratuito de Mercado Pago para Apps Script (sin Blaze) |
+| `admin/appsscript.json` | Manifiesto del Web App de Apps Script |
 | `firestore.rules` | Reglas de seguridad de Firestore |
 | `admin/generar_clave.py` | Genera claves de activación (modo automático con Blaze) |
 | `admin/activar_licencia.py` | Activa o renueva una licencia a mano (modo manual, sin Blaze) |
@@ -124,7 +127,12 @@ Los umbrales del diagnóstico (batería mínima, % de RAM aceptable, etc.) son c
 
 Las cuentas y licencias usan Firebase Auth y Firestore. La guía de puesta en marcha está en [`docs/FIREBASE.md`](docs/FIREBASE.md).
 
-La app viene en **modo manual** (`MODO_MANUAL = True` en `firebase_config.py`): no necesita Cloud Functions ni Blaze. El cliente paga por Mercado Pago y el creador activa la licencia con `admin/activar_licencia.py`. Si más adelante activás Blaze, poné `MODO_MANUAL = False` y desplegá las funciones para volver al pago automático.
+La app viene en **modo manual** (`MODO_MANUAL = True` en `firebase_config.py`): no necesita Cloud Functions ni Blaze. Hay dos formas de activar la licencia:
+
+- **Automática y gratis (recomendada):** publicá el Web App de Apps Script de la sección 7 de [`docs/FIREBASE.md`](docs/FIREBASE.md), poné su URL en `URL_CHECKOUT` y la cuenta se activa sola al acreditarse el pago.
+- **Manual:** el cliente paga, te envía su email y lo activás con `admin/activar_licencia.py`.
+
+Si más adelante activás Blaze, poné `MODO_MANUAL = False`, desplegá las funciones y quitá `URL_CHECKOUT` para usar el backend propio.
 
 Para pruebas internas, el creador puede activar licencias gratis a cualquier cuenta con `admin/Hacer_Tecnico.bat` o `admin/Hacer_Tecnico_Sin_Service_Account.bat`. El procedimiento está en [`docs/FIREBASE.md`](docs/FIREBASE.md).
 
