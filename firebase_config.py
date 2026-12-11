@@ -44,7 +44,10 @@ CONTACTO_EMAIL = os.environ.get("OPTICHEK_CONTACTO_EMAIL", "joaquinsalgueiro15@g
 #   - cada cuenta paga con su propia preferencia (el pago queda asociado a su UID);
 #   - el webhook acredita la licencia solo;
 #   - la app detecta la activacion y habilita el modo tecnico sin intervencion.
-URL_CHECKOUT = os.environ.get("OPTICHEK_URL_CHECKOUT", "").strip()
+URL_CHECKOUT = os.environ.get(
+    "OPTICHEK_URL_CHECKOUT",
+    "https://script.google.com/macros/s/AKfycbyfE0B2TAAxMfCeGKtdXWRYlRqMvvcQTj1u18rQrZt8qzOzFtHsI4Xh4f4wS4mkKYoD/exec",
+).strip()
 
 _auto_env = os.environ.get("OPTICHEK_PAGO_AUTOMATICO", "").strip().lower()
 PAGO_AUTOMATICO = (
