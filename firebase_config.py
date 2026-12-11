@@ -37,12 +37,13 @@ CONTACTO_EMAIL = os.environ.get("OPTICHEK_CONTACTO_EMAIL", "joaquinsalgueiro15@g
 
 # --- Activacion automatica ------------------------------------------------
 # URL del Web App de Google Apps Script que crea el checkout de Mercado Pago
-# y recibe el webhook (ver docs/FIREBASE.md). Si esta vacia, la app usa el
+# y verifica los pagos (ver docs/FIREBASE.md). Si esta vacia, la app usa el
 # LINK_PAGO fijo y la activacion sigue siendo manual.
 #
 # Cuando esta configurada:
-#   - cada cuenta paga con su propia preferencia (el pago queda asociado a su UID);
-#   - el webhook acredita la licencia solo;
+#   - cada cuenta paga con su propia orden (el pago queda asociado a su UID);
+#   - la app consulta al Web App y este verifica la orden en Mercado Pago;
+#   - si llega el webhook, tambien acredita por esa via;
 #   - la app detecta la activacion y habilita el modo tecnico sin intervencion.
 URL_CHECKOUT = os.environ.get(
     "OPTICHEK_URL_CHECKOUT",

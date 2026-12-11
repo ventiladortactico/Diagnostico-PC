@@ -294,14 +294,25 @@ set OPTICHEK_URL_CHECKOUT=https://script.google.com/macros/s/XXXX/exec
 Al estar configurada, `PAGO_AUTOMATICO` se activa solo:
 
 - cada cuenta paga con una orden propia (el pago queda ligado a su UID);
-- el webhook acredita `vence` y `estado: activa` en Firestore;
-- la app consulta cada 8 segundos mientras el diálogo está abierto y habilita
-  el modo técnico sin que el usuario haga nada;
+- el Web App guarda `ultima_orden` en `tecnicos/{uid}` al crear el checkout;
+- cuando la app consulta (botón **Verificar ahora** o el polling cada 8 s), el
+  Web App pregunta a Mercado Pago por esa orden y acredita `vence` y
+  `estado: activa` si el pago está acreditado;
+- el webhook, si llega, hace lo mismo por su cuenta (doble vía, idempotente);
+- la app habilita el modo técnico sin que el usuario haga nada;
 - te llega un email (y opcionalmente Telegram) con cuenta, monto y vencimiento;
 - si el pago no se puede asociar a una cuenta, te llega una alerta para
   revisarlo a mano.
 
 Sin `URL_CHECKOUT`, la app sigue con el link fijo y la activación manual.
+
+> **Si Mercado Pago dice “La prueba de esta URL falló”.** No es un error de tu
+> código: los Web Apps de Google Apps Script responden con un redirect `302`
+> antes del `200`, y el validador de Mercado Pago no lo sigue. La app funciona
+> igual porque verifica el pago consultando la API de Mercado Pago (vía
+> `action: verificar`). Podés guardar la URL de producción y usar **Simular
+> notificación** para ver si llega; si no llega, la activación automática sigue
+> funcionando por la verificación.
 
 ### 7.4 Probar la detección automática sin pagar
 
@@ -314,9 +325,31 @@ Sin `URL_CHECKOUT`, la app sigue con el link fijo y la activación manual.
 
 3. En menos de 10 segundos la app debe pasar sola a **Licencia activa**.
 
-Para probar el webhook real, hacé un pago de prueba con usuarios de prueba de
-Mercado Pago o un monto mínimo, y revisá **Apps Script → Ejecuciones** y la
-colección `pagos/{marca}` en Firestore.
+Para probar el pago real sin otra cuenta:
+
+1. En **Tus integraciones → Optichek → Credenciales**, copiá el **Access Token
+   de prueba** (empieza con `TEST-`).
+2. Cambiá `MP_ACCESS_TOKEN` en Apps Script por ese token y guardá.
+3. Abrí el checkout desde la app en una ventana de incógnito (o cerrando sesión)
+   y pagá con una [tarjeta de prueba](https://www.mercadopago.com.ar/developers/es/docs/checkout-api-orders/resources/test-cards):
+
+   | Campo | Valor |
+   |---|---|
+   | Tarjeta | `5031 7557 3453 0604` |
+   | Vencimiento | `11/30` |
+   | CVV | `123` |
+   | Nombre | `APRO` |
+   | DNI | `12345678` |
+
+4. La app debe pasar sola a **Licencia activa** y llegarte el email. Revisá
+   `tecnicos/{uid}` y `pagos/orden_<id>` en Firestore y **Apps Script →
+   Ejecuciones**.
+5. Al terminar, volvé a poner el token de producción y devolvé el `vence`
+   anterior con `admin/herramientas/activar_tecnico_cli.js`.
+
+> También podés crear una **cuenta de prueba Comprador** en
+> **Tus integraciones → Cuentas de prueba** y usarla en el checkout. Sirve para
+> validar el flujo completo sin mover dinero real.
 
 ### 7.5 Seguridad
 
@@ -328,6 +361,9 @@ colección `pagos/{marca}` en Firestore.
 - Verifica moneda `ARS` y monto mayor o igual a `MP_PRICE`.
 - Usa `pagos/{marca}` como marca de idempotencia: `orden_<id>` para orders y
   `pago_<id>` para pagos.
+- La acción `verificar` solo consulta la `ultima_orden` guardada en la cuenta y
+  solo activa si Mercado Pago devuelve la orden acreditada; no acepta montos,
+  ids ni fechas que mande el cliente.
 - Si Mercado Pago manda la notificación de la order y la del pago casi juntas,
   la cuenta guarda `ultima_activacion` / `ultimo_pago` y evita acreditar dos
   veces la misma compra.

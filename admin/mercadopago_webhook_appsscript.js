@@ -5,11 +5,15 @@
  * Este archivo se pega en un proyecto de Google Apps Script y se publica como
  * "Web app". No necesita Blaze ni servidor propio.
  *
- * Hace tres cosas:
+ * Hace cuatro cosas:
  *   1. Crea una order de pago por cada cuenta (el pago queda ligado al UID).
  *   2. Recibe el webhook de Mercado Pago y valida la firma.
  *   3. Si el pago esta aprobado, extiende la licencia en Firestore y avisa al
  *      administrador por email (y opcionalmente por Telegram).
+ *   4. Cuando la app pide "verificar", consulta la ultima order de la cuenta
+ *      directamente en Mercado Pago. Asi la activacion no depende de que el
+ *      webhook llegue (Apps Script responde con un redirect 302 que Mercado
+ *      Pago a veces no acepta al validar la URL).
  *
  * Usa la API nueva de Orders (Checkout Pro via Orders API). La API vieja de
  * Preferences sera descontinuada por Mercado Pago, por eso no se usa.
@@ -82,7 +86,7 @@ function doGet(e) {
   return responder({
     ok: true,
     servicio: 'optichek-webhook',
-    version: '2.0',
+    version: '2.1',
     api: 'orders',
     ahora: new Date().toISOString()
   });
@@ -98,6 +102,14 @@ function doPost(e) {
 
     if (params.action === 'checkout' || cuerpo.action === 'checkout') {
       return crearCheckout(params, cuerpo);
+    }
+
+    // Verificacion a pedido de la app: consulta la ultima orden de la cuenta
+    // directamente contra Mercado Pago. Sirve cuando el webhook no llega
+    // (por ejemplo, si Mercado Pago no acepta la URL por el redirect de
+    // Google Apps Script).
+    if (params.action === 'verificar' || cuerpo.action === 'verificar') {
+      return verificarCuenta(params, cuerpo);
     }
 
     return recibirWebhook(e, params, cuerpo);
@@ -167,6 +179,19 @@ function crearCheckout(params, cuerpo) {
       error: 'Mercado Pago no devolvio un link de pago.',
       detalle: datos
     });
+  }
+
+  // Guardamos el id de la order en la cuenta para que la app pueda consultar
+  // el pago sin depender del webhook. Si falla, el checkout igual funciona.
+  if (datos.id) {
+    try {
+      actualizarDoc(cfg('FIREBASE_PROJECT_ID', 'opticheck-934d0'), 'tecnicos/' + uid, {
+        ultima_orden: String(datos.id),
+        ultima_orden_creada: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error('No se pudo guardar ultima_orden: ' + error);
+    }
   }
 
   return responder({
@@ -253,7 +278,13 @@ function recibirWebhook(e, params, cuerpo) {
 // ---------------------------------------------------------------------------
 
 function procesarOrden(ordenId, pid, token, precio, dias) {
-  if (!ordenId) return responder({ ok: true, nota: 'sin_orden' });
+  return responder(evaluarOrden(ordenId, pid, token, precio, dias));
+}
+
+// Devuelve un objeto (no un ContentService) para poder reutilizarlo desde el
+// webhook y desde la verificacion que pide la app.
+function evaluarOrden(ordenId, pid, token, precio, dias) {
+  if (!ordenId) return { ok: true, nota: 'sin_orden' };
 
   var orden = mpGet('/v1/orders/' + encodeURIComponent(ordenId), token);
   var estado = String(orden.status || '');
@@ -264,18 +295,18 @@ function procesarOrden(ordenId, pid, token, precio, dias) {
   // cuenta con un pago rechazado.
   if (estado !== 'processed' ||
       (detalle && detalle !== 'accredited' && detalle !== 'partially_refunded')) {
-    return responder({
+    return {
       ok: true,
       nota: 'orden_no_acreditada',
       estado: estado,
       detalle: detalle
-    });
+    };
   }
 
   var moneda = String(orden.currency || orden.currency_id || 'ARS').toUpperCase();
   if (moneda && moneda !== 'ARS') {
     avisarAdmin('Pago OptiChek en otra moneda', 'Orden ' + ordenId + ' en ' + moneda);
-    return responder({ ok: false, nota: 'moneda_incorrecta' });
+    return { ok: false, nota: 'moneda_incorrecta' };
   }
 
   var pagado = Number(orden.total_paid_amount || orden.total_amount || 0);
@@ -284,12 +315,12 @@ function procesarOrden(ordenId, pid, token, precio, dias) {
       'Pago OptiChek con monto menor',
       'Orden ' + ordenId + ' por $' + pagado + ' (esperado $' + precio + ')'
     );
-    return responder({ ok: false, nota: 'monto_incorrecto' });
+    return { ok: false, nota: 'monto_incorrecto' };
   }
 
   var marca = 'orden_' + ordenId;
   if (existeDoc(pid, 'pagos/' + marca)) {
-    return responder({ ok: true, nota: 'ya_acreditado' });
+    return { ok: true, nota: 'ya_acreditado' };
   }
 
   var uid = String(orden.external_reference || '');
@@ -308,11 +339,11 @@ function procesarOrden(ordenId, pid, token, precio, dias) {
         'Orden ID: ' + ordenId + '\n\n' +
         'Revisalo en Mercado Pago y activa la cuenta a mano si corresponde.'
     );
-    return responder({ ok: true, nota: 'sin_cuenta' });
+    return { ok: true, nota: 'sin_cuenta' };
   }
 
   if (activacionReciente(cuenta, marca)) {
-    return responder({ ok: true, nota: 'activacion_reciente', uid: cuenta.uid });
+    return { ok: true, nota: 'activacion_reciente', uid: cuenta.uid };
   }
 
   var nueva = sumarDias(cuenta.vence, dias);
@@ -341,7 +372,57 @@ function procesarOrden(ordenId, pid, token, precio, dias) {
       'Activacion: automatica'
   );
 
-  return responder({ ok: true, nota: 'acreditado', uid: cuenta.uid, vence: nueva });
+  return { ok: true, nota: 'acreditado', uid: cuenta.uid, vence: nueva };
+}
+
+// ---------------------------------------------------------------------------
+// Verificacion a pedido de la app (sin depender del webhook)
+// ---------------------------------------------------------------------------
+
+function verificarCuenta(params, cuerpo) {
+  var token = cfg('MP_ACCESS_TOKEN');
+  if (!token) return responder({ ok: false, error: 'Falta configurar MP_ACCESS_TOKEN.' });
+
+  var uid = String(cuerpo.uid || params.uid || '').trim();
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(uid)) {
+    return responder({ ok: false, error: 'UID invalido.' });
+  }
+
+  var pid = cfg('FIREBASE_PROJECT_ID', 'opticheck-934d0');
+  var precio = Number(cfg('MP_PRICE', '29990'));
+  var dias = Number(cfg('DIAS_LICENCIA', '365'));
+
+  var cuenta = leerCuenta(pid, uid);
+  if (!cuenta) return responder({ ok: false, nota: 'sin_cuenta', uid: uid });
+
+  var nota = 'sin_orden';
+  var ordenId = String(cuenta.ultima_orden || '').trim();
+  if (ordenId) {
+    try {
+      var resultado = evaluarOrden(ordenId, pid, token, precio, dias);
+      nota = resultado.nota || '';
+    } catch (error) {
+      // Orden vieja o inexistente: no se avisa al admin para no llenarlo de
+      // emails cada vez que la app consulta.
+      nota = 'orden_error';
+      console.error('No se pudo consultar la orden ' + ordenId + ': ' + error);
+    }
+  }
+
+  var despues = leerCuenta(pid, uid) || cuenta;
+  return responder({
+    ok: true,
+    nota: nota,
+    uid: uid,
+    activo: cuentaVigente(despues),
+    vence: despues.vence || ''
+  });
+}
+
+function cuentaVigente(cuenta) {
+  if (!cuenta || !cuenta.vence) return false;
+  if (ESTADOS_INACTIVOS.indexOf(String(cuenta.estado || '').toLowerCase()) >= 0) return false;
+  return String(cuenta.vence) >= hoyISO();
 }
 
 // ---------------------------------------------------------------------------
@@ -531,8 +612,10 @@ function leerCuenta(pid, uid) {
     uid: uid,
     email: campoTexto(campos, 'email'),
     vence: campoTexto(campos, 'vence'),
+    estado: campoTexto(campos, 'estado'),
     ultima_activacion: campoTexto(campos, 'ultima_activacion'),
-    ultimo_pago: campoTexto(campos, 'ultimo_pago')
+    ultimo_pago: campoTexto(campos, 'ultimo_pago'),
+    ultima_orden: campoTexto(campos, 'ultima_orden')
   };
 }
 
@@ -568,8 +651,10 @@ function buscarCuentaPorEmail(pid, email) {
       uid: doc.name.split('/').pop(),
       email: campoTexto(campos, 'email'),
       vence: campoTexto(campos, 'vence'),
+      estado: campoTexto(campos, 'estado'),
       ultima_activacion: campoTexto(campos, 'ultima_activacion'),
-      ultimo_pago: campoTexto(campos, 'ultimo_pago')
+      ultimo_pago: campoTexto(campos, 'ultimo_pago'),
+      ultima_orden: campoTexto(campos, 'ultima_orden')
     };
   }
   return null;

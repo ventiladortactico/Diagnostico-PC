@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.33"
+VERSION = "3.34"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -763,7 +763,7 @@ def guardar_tecnico(logo="", whatsapp=""):
 def url_pago():
     """Devuelve la URL de pago.
 
-    Con PAGO_AUTOMATICO usa el Web App que crea una preferencia por cuenta
+    Con PAGO_AUTOMATICO usa el Web App que crea una orden por cuenta
     (asi el pago queda asociado al UID). Sin el, usa el link fijo de Mercado Pago.
     """
     if modo_manual():
@@ -817,8 +817,40 @@ def url_pago_qr():
     return qr_data, resp.get("precio")
 
 
+def verificar_pago_webapp(uid):
+    """Pide al Web App que consulte la ultima orden de la cuenta en Mercado Pago.
+
+    Devuelve el JSON de respuesta o None si no se pudo consultar. No lanza
+    errores: si el Web App no responde, la app sigue leyendo Firestore.
+    """
+    destino = str(getattr(firebase_config, "URL_CHECKOUT", "") or "").strip()
+    if not destino or not uid:
+        return None
+    try:
+        resp = requests.post(
+            destino,
+            json={"action": "verificar", "uid": uid},
+            timeout=(5, 15),
+            verify=_ca_verify(),
+        )
+        if resp.status_code != 200:
+            return None
+        return resp.json()
+    except (requests.RequestException, ValueError):
+        return None
+
+
 def estado_pago():
-    """Relee el vence desde Firestore y refresca el cache local."""
+    """Relee el vence desde Firestore y refresca el cache local.
+
+    Con pago automatico, primero el Web App consulta la ultima orden en
+    Mercado Pago y activa la cuenta si el pago esta acreditado. Asi no depende
+    de que llegue el webhook (Google Apps Script redirige con 302 y Mercado
+    Pago puede rechazar esa URL).
+    """
+    est = _estado_cuenta()
+    if pago_automatico() and est.get("tecnico_id"):
+        verificar_pago_webapp(est["tecnico_id"])
     acceso = _fb_access_valido()
     perfil = _perfil(acceso)
     _guardar_cuenta({"last_net": time.time()})
