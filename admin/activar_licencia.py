@@ -11,6 +11,10 @@ Uso:
     python activar_licencia.py cliente@email.com --vence 2027-12-08
     python activar_licencia.py cliente@email.com --ver
     python activar_licencia.py cliente@email.com --quitar
+    python activar_licencia.py cliente@email.com --deshabilitar
+    python activar_licencia.py cliente@email.com --habilitar
+    python activar_licencia.py cliente@email.com --inactivar
+    python activar_licencia.py cliente@email.com --reactivar
 
 Para cuentas de prueba (no clientes reales) podes marcar el email como
 verificado en el mismo paso, asi la persona puede entrar sin confirmar el correo:
@@ -71,10 +75,12 @@ def _fecha(texto):
         return None
 
 
-def _mostrar(email, uid, vence):
+def _mostrar(email, uid, vence, deshabilitada=None):
     print(f"Email: {email}")
     print(f"UID:   {uid}")
     print(f"Vence: {vence or '(sin licencia)'}")
+    if deshabilitada is not None:
+        print(f"Acceso: {'DESHABILITADO' if deshabilitada else 'habilitado'}")
 
 
 def main():
@@ -87,15 +93,51 @@ def main():
     parser.add_argument("--quitar", action="store_true", help="dejar la cuenta sin licencia")
     parser.add_argument("--ver", action="store_true", help="solo mostrar el estado actual")
     parser.add_argument(
+        "--deshabilitar",
+        action="store_true",
+        help="bloquear el inicio de sesion de la cuenta (solo pruebas)",
+    )
+    parser.add_argument(
+        "--habilitar",
+        action="store_true",
+        help="volver a permitir el inicio de sesion de la cuenta",
+    )
+    parser.add_argument(
+        "--inactivar",
+        action="store_true",
+        help="marcar la cuenta como inactiva sin borrar el vencimiento",
+    )
+    parser.add_argument(
+        "--reactivar",
+        action="store_true",
+        help="volver a marcar la cuenta como activa",
+    )
+    parser.add_argument(
         "--verificar",
         action="store_true",
         help="marcar el email como verificado (solo para cuentas de prueba)",
     )
     args = parser.parse_args()
 
-    modos = sum(1 for x in (args.dias is not None, bool(args.vence), args.quitar, args.ver) if x)
+    modos = sum(
+        1
+        for x in (
+            args.dias is not None,
+            bool(args.vence),
+            args.quitar,
+            args.ver,
+            args.deshabilitar,
+            args.habilitar,
+            args.inactivar,
+            args.reactivar,
+        )
+        if x
+    )
     if modos > 1:
-        print("ERROR: usa solo una opcion: dias, --vence, --quitar o --ver.")
+        print(
+            "ERROR: usa solo una opcion: dias, --vence, --quitar, --ver, "
+            "--deshabilitar, --habilitar, --inactivar o --reactivar."
+        )
         sys.exit(1)
 
     email = args.email.strip().lower()
@@ -120,7 +162,29 @@ def main():
     actual = str((snap.to_dict() or {}).get("vence") or "").strip() if snap.exists else ""
 
     if args.ver:
-        _mostrar(email, uid, actual)
+        _mostrar(email, uid, actual, getattr(usuario, "disabled", False))
+        return
+
+    if args.deshabilitar or args.habilitar:
+        try:
+            auth.update_user(uid, disabled=bool(args.deshabilitar))
+        except Exception as e:
+            print("ERROR: no se pudo cambiar el acceso de la cuenta:", e)
+            sys.exit(1)
+        print("Acceso actualizado:")
+        _mostrar(email, uid, actual, bool(args.deshabilitar))
+        if args.deshabilitar:
+            print("La cuenta ya no puede iniciar sesion ni renovar el token.")
+        return
+
+    if args.inactivar or args.reactivar:
+        nuevo_estado = "inactivo" if args.inactivar else "activa"
+        doc_ref.set({"estado": nuevo_estado}, merge=True)
+        print("Estado de licencia actualizado:")
+        print(f"Email:  {email}")
+        print(f"UID:    {uid}")
+        print(f"Vence:  {actual or '(sin licencia)'}")
+        print(f"Estado: {nuevo_estado}")
         return
 
     if args.verificar and not usuario.email_verified:

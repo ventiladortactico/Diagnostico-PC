@@ -4,7 +4,7 @@ Esta carpeta es solo para uso interno. **No se incluye en el ejecutable** ni en 
 
 | Archivo | Uso |
 |---|---|
-| `activar_licencia.py` | Activa, renueva, verifica o quita una licencia (modo manual). |
+| `activar_licencia.py` | Activa, renueva, verifica, quita o bloquea una licencia (modo manual). |
 | `generar_clave.py` | Genera claves de activación para el modo automático con Blaze. |
 | `Hacer_Tecnico.bat` | Activa una licencia de prueba usando `service-account.json`. |
 | `Hacer_Tecnico_Sin_Service_Account.bat` | Activa una licencia de prueba con la sesión de Firebase CLI. |
@@ -32,6 +32,10 @@ set FIREBASE_SERVICE_ACCOUNT=C:\ruta\service-account.json
 python admin/activar_licencia.py cliente@email.com 365
 python admin/activar_licencia.py cliente@email.com --ver
 python admin/activar_licencia.py cliente@email.com --quitar
+python admin/activar_licencia.py cliente@email.com --deshabilitar
+python admin/activar_licencia.py cliente@email.com --habilitar
+python admin/activar_licencia.py cliente@email.com --inactivar
+python admin/activar_licencia.py cliente@email.com --reactivar
 ```
 
 La guía completa está en [`../docs/FIREBASE.md`](../docs/FIREBASE.md).

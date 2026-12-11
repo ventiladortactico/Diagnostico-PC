@@ -354,14 +354,17 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         ).pack(fill="x", pady=(6, 2))
 
         manual = nucleo.modo_manual()
+        inactiva = nucleo.cuenta_inactiva(estado.get("estado"))
         if manual:
-            if vencido:
+            if inactiva:
+                msj = "Tu cuenta esta inactiva. Paga la licencia o contacta al creador para reactivarla."
+            elif vencido:
                 msj = f"Tu licencia vencio el {vencido['vence']}. Podes renovarla pagando de nuevo."
             else:
                 msj = "Tu cuenta esta registrada, pero todavia no tiene una licencia activa."
             ctk.CTkLabel(
                 self.cuerpo, text=msj, font=("Segoe UI", 12),
-                text_color=ROJO if vencido else GRIS, justify="left", wraplength=440,
+                text_color=ROJO if (vencido or inactiva) else GRIS, justify="left", wraplength=440,
             ).pack(fill="x", pady=(6, 2))
 
             ctk.CTkLabel(
@@ -392,13 +395,15 @@ class DialogoModoTecnico(ctk.CTkToplevel):
                 command=self._pagar,
             ).pack(fill="x", pady=(2, 6))
         else:
-            if vencido:
+            if inactiva:
+                msj = "Tu cuenta esta inactiva. Contacta al creador para reactivarla."
+            elif vencido:
                 msj = f"Tu suscripcion vencio el {vencido['vence']}. Ingresa una clave de activacion nueva para renovarla."
             else:
                 msj = "Tu cuenta esta registrada, pero todavia no tiene una suscripcion activa. Canjea la clave que te dio el creador de OptiChek."
             ctk.CTkLabel(
                 self.cuerpo, text=msj, font=("Segoe UI", 12),
-                text_color=ROJO if vencido else GRIS, justify="left", wraplength=440,
+                text_color=ROJO if (vencido or inactiva) else GRIS, justify="left", wraplength=440,
             ).pack(fill="x", pady=(6, 2))
 
             ctk.CTkLabel(self.cuerpo, text="Clave de activacion", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(10, 2))
@@ -811,6 +816,7 @@ class App(ctk.CTk):
         self.servicios = []
         self.servicio_activo = None
         self.historial = []
+        self.comparaciones = []
         self.opciones = {}
         self.sel_a = None
         self.sel_b = None
@@ -1296,10 +1302,15 @@ class App(ctk.CTk):
 
         if not self.servicio_activo:
             self.historial = []
+            self.comparaciones = []
         else:
             self.historial = nucleo.cargar_historial(self.servicio_activo)
+            self.comparaciones = nucleo.cargar_comparaciones(self.servicio_activo)
 
-        self.lbl_cantidad.configure(text=f"{len(self.historial)} escaneo(s)")
+        conteo = f"{len(self.historial)} escaneo(s)"
+        if self.comparaciones:
+            conteo += f" · {len(self.comparaciones)} comparacion(es)"
+        self.lbl_cantidad.configure(text=conteo)
 
         if not self.historial:
             mensaje = "Sin servicio activo." if not self.servicio_activo else (
@@ -1312,6 +1323,7 @@ class App(ctk.CTk):
                 text_color=GRIS,
                 justify="center",
             ).pack(pady=40)
+            self._filas_comparaciones()
             self.lbl_aviso.configure(text="")
             self.sel_a = None
             self.sel_b = None
@@ -1329,6 +1341,8 @@ class App(ctk.CTk):
 
         for item in self.historial:
             self._fila_historial(item)
+
+        self._filas_comparaciones()
 
         if len(self.historial) == 1:
             self.lbl_aviso.configure(
@@ -1446,6 +1460,148 @@ class App(ctk.CTk):
             self._estado(f"Escaneo #{item['num']:03d} ({nombre}) eliminado del historial.", AMBAR)
         else:
             self._estado(f"No se pudo eliminar el escaneo #{item['num']:03d}.", ROJO)
+        self._refrescar_historial()
+
+    def _filas_comparaciones(self):
+        if not self.comparaciones:
+            return
+        ctk.CTkLabel(
+            self.frame_lista,
+            text="COMPARACIONES GUARDADAS",
+            font=("Segoe UI", 11, "bold"),
+            text_color=TEXTO3,
+            anchor="w",
+        ).pack(fill="x", padx=6, pady=(16, 2))
+        for comp in self.comparaciones:
+            self._fila_comparacion(comp)
+
+    def _fila_comparacion(self, comp):
+        fila = ctk.CTkFrame(self.frame_lista, corner_radius=10, fg_color=FONDO)
+        fila.pack(fill="x", pady=4, padx=2)
+
+        info = ctk.CTkFrame(fila, fg_color="transparent")
+        info.pack(side="left", fill="x", expand=True, padx=(14, 4), pady=9)
+
+        a = int(comp.get("Num_A", 0) or 0)
+        b = int(comp.get("Num_B", 0) or 0)
+        ctk.CTkLabel(
+            info,
+            text=f"Comparacion  #{a:03d}  vs  #{b:03d}",
+            font=("Segoe UI", 13, "bold"),
+            text_color=TEXTO,
+            anchor="w",
+        ).pack(anchor="w")
+
+        linea2 = ctk.CTkFrame(info, fg_color="transparent")
+        linea2.pack(fill="x", pady=(3, 0))
+        ctk.CTkLabel(
+            linea2,
+            text=f"{comp.get('Creado', '')}   ",
+            font=("Segoe UI", 11),
+            text_color=TEXTO2,
+        ).pack(side="left")
+        ctk.CTkLabel(
+            linea2,
+            text="PDF de diferencias",
+            font=("Segoe UI", 10, "bold"),
+            text_color=ACENTO,
+            fg_color="#0b2547",
+            corner_radius=6,
+            padx=8,
+            pady=2,
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            fila,
+            text="Abrir PDF",
+            width=86,
+            height=30,
+            corner_radius=8,
+            fg_color="transparent",
+            border_width=1,
+            border_color=BORDE,
+            hover_color=ACENTO,
+            text_color=TEXTO,
+            font=("Segoe UI", 11, "bold"),
+            command=lambda c=comp: self._abrir_comparacion(c),
+        ).pack(side="right", padx=(0, 8), pady=9)
+
+        ctk.CTkButton(
+            fila,
+            text="Eliminar",
+            width=78,
+            height=30,
+            corner_radius=8,
+            fg_color="transparent",
+            border_width=1,
+            border_color="#7f1d1d",
+            hover_color="#7f1d1d",
+            text_color="#f87171",
+            font=("Segoe UI", 11),
+            command=lambda c=comp: self._eliminar_comparacion(c),
+        ).pack(side="right", pady=9)
+
+    def _abrir_comparacion(self, comp):
+        if self.ocupado:
+            return
+        ruta = (comp.get("Archivo") or "").strip()
+        if ruta and os.path.isfile(ruta):
+            try:
+                os.startfile(ruta)
+                return
+            except Exception:
+                pass
+        self._regenerar_comparacion(comp)
+
+    def _regenerar_comparacion(self, comp):
+        if self.ocupado:
+            return
+        self._set_ocupado(True)
+        self._estado(
+            f"Regenerando comparacion #{int(comp.get('Num_A', 0)):03d} vs #{int(comp.get('Num_B', 0)):03d}...",
+            GRIS,
+        )
+        threading.Thread(target=self._hilo_regenerar_comparacion, args=(comp,), daemon=True).start()
+
+    def _hilo_regenerar_comparacion(self, comp):
+        with nucleo.contexto_com():
+            try:
+                num_a = int(comp.get("Num_A", 0))
+                num_b = int(comp.get("Num_B", 0))
+                item_a = next((i for i in self.historial if i["num"] == num_a), None)
+                item_b = next((i for i in self.historial if i["num"] == num_b), None)
+                if not item_a or not item_b:
+                    raise ValueError("Los escaneos de esta comparacion ya no existen en el historial.")
+                servicio = nucleo.cargar_servicio(self.servicio_activo)
+                et_a = f"#{num_a:03d}"
+                et_b = f"#{num_b:03d}"
+                salida, _ = nucleo.generar_informe_comparacion(
+                    item_a["datos"], item_b["datos"], et_a, et_b, servicio
+                )
+                try:
+                    nucleo.actualizar_comparacion(self.servicio_activo, comp.get("Id", ""), salida)
+                except Exception:
+                    pass
+                self._terminar(True, f"Comparacion regenerada en Descargas: {os.path.basename(salida)}")
+                self._ui(lambda r=salida: os.startfile(r))
+            except Exception as e:
+                self._terminar(False, f"Error al regenerar la comparacion: {e}")
+
+    def _eliminar_comparacion(self, comp):
+        if self.ocupado:
+            return
+        a = int(comp.get("Num_A", 0) or 0)
+        b = int(comp.get("Num_B", 0) or 0)
+        if not messagebox.askyesno(
+            "Eliminar comparacion",
+            f"Se quitara la comparacion #{a:03d} vs #{b:03d} del historial del servicio.\n\n"
+            "El PDF que ya esta en Descargas no se borra. Continuar?",
+        ):
+            return
+        if nucleo.eliminar_comparacion(self.servicio_activo, comp.get("Id", "")):
+            self._estado(f"Comparacion #{a:03d} vs #{b:03d} eliminada del historial.", AMBAR)
+        else:
+            self._estado("No se pudo eliminar la comparacion.", ROJO)
         self._refrescar_historial()
 
     def iniciar_escaneo(self):
@@ -1691,7 +1847,15 @@ class App(ctk.CTk):
                 et_a = f"#{item_a['num']:03d}"
                 et_b = f"#{item_b['num']:03d}"
                 salida, _ = nucleo.generar_informe_comparacion(item_a["datos"], item_b["datos"], et_a, et_b, servicio)
-                self._terminar(True, f"Comparacion {et_a} vs {et_b} lista. PDF guardado en Descargas: {os.path.basename(salida)}")
+                try:
+                    nucleo.guardar_comparacion(self.servicio_activo, item_a["num"], item_b["num"], salida)
+                except Exception:
+                    pass
+                self._terminar(
+                    True,
+                    f"Comparacion {et_a} vs {et_b} lista. PDF guardado en Descargas y agregado al historial: "
+                    f"{os.path.basename(salida)}",
+                )
             except Exception as e:
                 self._terminar(False, f"Error al generar la comparacion: {e}")
 

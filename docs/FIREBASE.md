@@ -104,6 +104,10 @@ python admin/activar_licencia.py cliente@email.com 365
 python admin/activar_licencia.py cliente@email.com --vence 2027-12-08
 python admin/activar_licencia.py cliente@email.com --ver
 python admin/activar_licencia.py cliente@email.com --quitar
+python admin/activar_licencia.py cliente@email.com --deshabilitar
+python admin/activar_licencia.py cliente@email.com --habilitar
+python admin/activar_licencia.py cliente@email.com --inactivar
+python admin/activar_licencia.py cliente@email.com --reactivar
 ```
 
 Para obtener la service account (no requiere Blaze):
@@ -146,6 +150,41 @@ Para dar de baja una licencia de prueba:
 ```bat
 python admin/activar_licencia.py email@ejemplo.com --quitar
 ```
+
+Con la sesión de Firebase CLI (sin service account):
+
+```bat
+node admin/herramientas/activar_tecnico_cli.js email@ejemplo.com --ver
+node admin/herramientas/activar_tecnico_cli.js email@ejemplo.com --quitar
+node admin/herramientas/activar_tecnico_cli.js email@ejemplo.com --deshabilitar
+node admin/herramientas/activar_tecnico_cli.js email@ejemplo.com --habilitar
+node admin/herramientas/activar_tecnico_cli.js email@ejemplo.com --inactivar
+node admin/herramientas/activar_tecnico_cli.js email@ejemplo.com --reactivar
+```
+
+La app considera **inactiva** una cuenta cuando el campo `estado` vale
+`inactivo`, `suspendido`, `bloqueado` o `baja` (sin importar el vencimiento).
+Para volver a habilitarla, usá `--reactivar` o activala de nuevo con días.
+
+### Probar “Ya pagué, verificar” y la renovación
+
+1. **Cuenta inactiva (sin licencia):** corré `--quitar`. En la app, *Modo técnico
+   → Ya pagué, verificar* debe seguir mostrando que no está activada.
+2. **Cuenta inactiva (conservando el vencimiento):** corré `--inactivar`. La app
+   debe dejar de mostrar el modo técnico al validar. Para volver, corré
+   `--reactivar`.
+3. **Reactivar / renovar:** corré `activar_licencia.py email 365` (o el script
+   Node con días). En la app, *Ya pagué, verificar* debe activar el modo técnico
+   sin cerrar sesión.
+4. **Cuenta bloqueada:** corré `--deshabilitar`. La app debe rechazar el login o
+   la próxima validación (cada 5 minutos, o al presionar *Ya pagué, verificar*)
+   debe cerrar la sesión. Para volver a probar, corré `--habilitar`.
+5. **Vencimiento:** usá `--vence` con una fecha pasada para probar el mensaje de
+   licencia vencida y la renovación.
+
+Si la app está abierta, los cambios se reflejan al presionar *Ya pagué,
+verificar* o al reiniciarla. La sesión en caché puede seguir funcionando hasta
+la próxima validación.
 
 Las licencias de prueba son licencias reales: usá pocos días (7, 15 o 30) para
 quienes solo están probando.

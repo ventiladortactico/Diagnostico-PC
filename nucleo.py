@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.30"
+VERSION = "3.31"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -217,6 +217,7 @@ def _estado_cuenta():
         "whatsapp": (cfg.get("cuenta_whatsapp") or "").strip(),
         "color": (cfg.get("cuenta_color") or "#2563eb").strip(),
         "vence": _parse_fecha(cfg.get("cuenta_vence")),
+        "estado": (cfg.get("cuenta_estado") or "").strip(),
         "session_id": (cfg.get("cuenta_session_id") or "").strip(),
         "tokens": cfg.get("cuenta_tokens") or {},
         "last_net": cfg.get("cuenta_last_net") or 0,
@@ -467,6 +468,7 @@ def _perfil(access):
         "logo": str(doc.get("logo_url") or "").strip(),
         "color": str(doc.get("color") or "#2563eb").strip(),
         "vence": str(doc.get("vence") or "").strip(),
+        "estado": str(doc.get("estado") or "").strip(),
     }
 
 
@@ -533,6 +535,7 @@ def _guardar_perfil_local(perfil):
             "logo": perfil["logo"],
             "color": perfil["color"],
             "vence": perfil["vence"],
+            "estado": perfil.get("estado", ""),
         }
     )
 
@@ -782,7 +785,8 @@ def estado_pago():
     perfil = _perfil(acceso)
     _guardar_cuenta({"last_net": time.time()})
     _guardar_perfil_local(perfil)
-    return {"vence": perfil["vence"], "activa": bool(perfil["vence"])}
+    activa = bool(perfil["vence"]) and not cuenta_inactiva(perfil.get("estado"))
+    return {"vence": perfil["vence"], "activa": activa, "estado": perfil.get("estado", "")}
 
 
 def cerrar_cuenta():
@@ -792,15 +796,39 @@ def cerrar_cuenta():
     escribir_config(cfg)
 
 
+_ESTADOS_INACTIVOS = {
+    "inactivo",
+    "inactiva",
+    "suspendido",
+    "suspendida",
+    "bloqueado",
+    "bloqueada",
+    "baja",
+    "vencido",
+    "vencida",
+}
+
+
+def cuenta_inactiva(estado=None):
+    """True si el estado del perfil marca la cuenta como inactiva/suspendida."""
+    if estado is None:
+        estado = _estado_cuenta().get("estado", "")
+    return str(estado or "").strip().lower() in _ESTADOS_INACTIVOS
+
+
 def tecnico_licenciado():
     est = _estado_cuenta()
-    if not est["email"] or not est["vence"] or est["vence"] < datetime.now().date():
+    if not est["email"] or cuenta_inactiva(est["estado"]):
+        return None
+    if not est["vence"] or est["vence"] < datetime.now().date():
         return None
     if time.time() - est["last_net"] > VALIDAR_CADA_SEG:
         ok = _validar_cuenta_silencioso()
         if ok is False:
             return None
         est = _estado_cuenta()
+    if cuenta_inactiva(est["estado"]):
+        return None
     return {
         "nombre": est["nombre"] or "Tecnico",
         "logo": est["logo"],
@@ -811,7 +839,9 @@ def tecnico_licenciado():
 
 def tecnico_vencido():
     est = _estado_cuenta()
-    if not est["email"] or not est["vence"] or est["vence"] >= datetime.now().date():
+    if not est["email"] or cuenta_inactiva(est["estado"]):
+        return None
+    if not est["vence"] or est["vence"] >= datetime.now().date():
         return None
     return {"nombre": est["nombre"] or "Tecnico", "vence": est["vence"].strftime("%d/%m/%Y")}
 
@@ -1101,6 +1131,83 @@ def cargar_historial(sid):
             continue
     items.sort(key=lambda x: x["num"])
     return items
+
+
+def dir_comparaciones(sid):
+    carpeta = os.path.join(dir_raiz_servicios(), sid, "comparaciones")
+    os.makedirs(carpeta, exist_ok=True)
+    return carpeta
+
+
+def guardar_comparacion(sid, num_a, num_b, archivo_pdf=""):
+    if not sid or not re.match(r"^SRV-\d{8}-\d{3}$", sid or ""):
+        raise ValueError("Servicio invalido.")
+    try:
+        num_a = int(num_a)
+        num_b = int(num_b)
+    except (TypeError, ValueError):
+        raise ValueError("Numeros de escaneo invalidos.")
+    ahora = datetime.now()
+    comp_id = ahora.strftime("%Y%m%d_%H%M%S_%f")
+    registro = {
+        "Id": comp_id,
+        "Num_A": num_a,
+        "Num_B": num_b,
+        "Creado": ahora.strftime("%d/%m/%Y %H:%M"),
+        "Archivo": os.path.abspath(archivo_pdf) if archivo_pdf else "",
+    }
+    ruta = os.path.join(dir_comparaciones(sid), f"comparacion_{comp_id}.json")
+    _guardar_json_atomico(ruta, registro)
+    return registro
+
+
+def actualizar_comparacion(sid, comp_id, archivo_pdf=""):
+    if not sid or not comp_id or not re.match(r"^[0-9_]+$", comp_id or ""):
+        return False
+    ruta = os.path.join(dir_comparaciones(sid), f"comparacion_{comp_id}.json")
+    if not os.path.isfile(ruta):
+        return False
+    try:
+        with open(ruta, "r", encoding="utf-8") as fh:
+            registro = json.load(fh)
+    except (IOError, json.JSONDecodeError):
+        return False
+    if not isinstance(registro, dict):
+        return False
+    registro["Archivo"] = os.path.abspath(archivo_pdf) if archivo_pdf else ""
+    _guardar_json_atomico(ruta, registro)
+    return True
+
+
+def cargar_comparaciones(sid):
+    items = []
+    if not sid:
+        return items
+    for f in glob.glob(os.path.join(dir_comparaciones(sid), "comparacion_*.json")):
+        try:
+            with open(f, "r", encoding="utf-8") as fh:
+                registro = json.load(fh)
+            if isinstance(registro, dict) and "Num_A" in registro and "Num_B" in registro:
+                registro["archivo"] = f
+                items.append(registro)
+        except (json.JSONDecodeError, IOError, ValueError):
+            continue
+    items.sort(key=lambda x: str(x.get("Id", "")), reverse=True)
+    return items
+
+
+def eliminar_comparacion(sid, comp_id):
+    if not sid or not comp_id or not re.match(r"^[0-9_]+$", comp_id or ""):
+        return False
+    raiz = os.path.abspath(dir_raiz_servicios())
+    ruta = os.path.abspath(os.path.join(dir_comparaciones(sid), f"comparacion_{comp_id}.json"))
+    if not ruta.startswith(raiz) or not os.path.isfile(ruta):
+        return False
+    try:
+        os.remove(ruta)
+        return True
+    except (OSError, IOError):
+        return False
 
 
 def carpeta_descargas():
@@ -2700,7 +2807,7 @@ tbody tr:nth-child(even) td { background: #f7f9fc; }
 .pie { margin-top: 26px; font-size: 11px; color: #98a2b3; text-align: center; }
 .marca { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 20px; border: 1px solid #dbeafe; border-radius: 10px; background: #f8fbff; page-break-inside: avoid; }
 .marca img { max-height: 56px; max-width: 170px; object-fit: contain; }
-.marca-texto { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #334155; line-height: 1.45; }
+.marca-texto { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; font-size: 12px; color: #334155; line-height: 1.45; }
 .marca-texto b { font-size: 15px; color: #14345c; }
 @page {
   size: A4;
@@ -2783,7 +2890,7 @@ def _marca_tecnico_html(tecnico=None):
         datos.append(f"<b>{nombre}</b>")
     if wa:
         datos.append(f"<span>WhatsApp {wa}</span>")
-    texto = " &nbsp;&middot;&nbsp; ".join(datos)
+    texto = "".join(datos)
     return f"<div class='marca'>{img}<div class='marca-texto'>{texto}</div></div>"
 
 
