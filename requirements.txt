@@ -2,6 +2,6 @@ psutil
 WMI
 customtkinter
 requests
-qrcode[pil]
+pillow
 pyinstaller
 pywin32

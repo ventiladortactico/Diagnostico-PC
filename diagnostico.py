@@ -226,13 +226,9 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             text=(
                 "Con tu cuenta de tecnico generas PDFs con tu logo y WhatsApp.\n"
                 + (
-                    (
-                        "Paga la licencia y tu cuenta se activa sola."
-                        if nucleo.pago_automatico()
-                        else "Paga la licencia y el creador activa tu cuenta."
-                    )
-                    if nucleo.modo_manual()
-                    else "El creador de OptiChek te da la clave de activacion al pagar."
+                    "Paga la licencia y tu cuenta se activa sola."
+                    if nucleo.pago_automatico()
+                    else "Paga la licencia y el creador activa tu cuenta."
                 )
             ),
             font=("Segoe UI", 12),
@@ -313,12 +309,8 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         )
         ctk.CTkButton(self.cuerpo, text="Renovar suscripcion (pagar)", height=28, fg_color="transparent",
                        text_color=ACENTO, border_width=1, border_color=BORDE, command=self._pagar).pack(fill="x", pady=(0, 4))
-        if nucleo.modo_manual():
-            ctk.CTkButton(self.cuerpo, text="Ya pague, verificar", height=28, fg_color="transparent",
-                           text_color=VERDE, border_width=1, border_color=BORDE, command=self._verificar_pago).pack(fill="x", pady=(0, 6))
-        else:
-            ctk.CTkButton(self.cuerpo, text="Renovar por QR (escanear con celular)", height=28, fg_color="transparent",
-                           text_color=VERDE, border_width=1, border_color=BORDE, command=self._pagar_qr).pack(fill="x", pady=(0, 6))
+        ctk.CTkButton(self.cuerpo, text="Ya pague, verificar", height=28, fg_color="transparent",
+                       text_color=VERDE, border_width=1, border_color=BORDE, command=self._verificar_pago).pack(fill="x", pady=(0, 6))
 
     def _vista_login(self):
         ctk.CTkLabel(self.cuerpo, text="Ingresa con tu cuenta de tecnico", font=("Segoe UI", 14, "bold"), anchor="w").pack(fill="x", pady=(6, 2))
@@ -364,91 +356,61 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             anchor="w",
         ).pack(fill="x", pady=(6, 2))
 
-        manual = nucleo.modo_manual()
         auto = nucleo.pago_automatico()
         inactiva = nucleo.cuenta_inactiva(estado.get("estado"))
-        if manual:
-            if inactiva:
-                msj = "Tu cuenta esta inactiva. Paga la licencia o contacta al creador para reactivarla."
-            elif vencido:
-                msj = f"Tu licencia vencio el {vencido['vence']}. Podes renovarla pagando de nuevo."
-            else:
-                msj = "Tu cuenta esta registrada, pero todavia no tiene una licencia activa."
-            ctk.CTkLabel(
-                self.cuerpo, text=msj, font=("Segoe UI", 12),
-                text_color=ROJO if (vencido or inactiva) else GRIS, justify="left", wraplength=440,
-            ).pack(fill="x", pady=(6, 2))
-
-            ctk.CTkLabel(
-                self.cuerpo, text=f"Licencia anual: {firebase_config.PRECIO_TEXTO}",
-                font=("Segoe UI", 15, "bold"), text_color=ACENTO, anchor="w",
-            ).pack(fill="x", pady=(10, 2))
-            if auto:
-                pasos = (
-                    "1) Paga con el boton de abajo.\n"
-                    "2) Cuando Mercado Pago confirme el pago, tu cuenta se activa sola.\n"
-                    "3) No hace falta enviar tu email: la app detecta el pago automaticamente."
-                )
-            else:
-                pasos = (
-                    "1) Paga con el boton de abajo.\n"
-                    "2) Envia tu email de cuenta al creador:\n"
-                    f"{firebase_config.CONTACTO_EMAIL}\n"
-                    "3) Cuando te confirme, presiona 'Ya pague, verificar'."
-                )
-            ctk.CTkLabel(
-                self.cuerpo,
-                text=pasos,
-                font=("Segoe UI", 12), text_color=GRIS, justify="left", wraplength=440,
-            ).pack(fill="x", pady=(2, 4))
-            ctk.CTkLabel(
-                self.cuerpo, text=estado["email"], font=("Segoe UI", 13, "bold"),
-                text_color=TEXTO, anchor="w",
-            ).pack(fill="x")
-            if not auto:
-                ctk.CTkButton(
-                    self.cuerpo, text="Copiar mi email", height=28,
-                    fg_color="transparent", text_color=GRIS, command=self._copiar_email,
-                ).pack(fill="x", pady=(2, 6))
-            ctk.CTkButton(
-                self.cuerpo, text="Pagar licencia (Mercado Pago)", height=38,
-                font=("Segoe UI", 14, "bold"), fg_color=ACENTO,
-                command=self._pagar,
-            ).pack(fill="x", pady=(2, 6))
-            if auto:
-                ctk.CTkLabel(
-                    self.cuerpo,
-                    text="Buscando el pago automaticamente...",
-                    font=("Segoe UI", 11), text_color=TEXTO3,
-                ).pack(fill="x", pady=(0, 2))
+        if inactiva:
+            msj = "Tu cuenta esta inactiva. Paga la licencia o contacta al creador para reactivarla."
+        elif vencido:
+            msj = f"Tu licencia vencio el {vencido['vence']}. Podes renovarla pagando de nuevo."
         else:
-            if inactiva:
-                msj = "Tu cuenta esta inactiva. Contacta al creador para reactivarla."
-            elif vencido:
-                msj = f"Tu suscripcion vencio el {vencido['vence']}. Ingresa una clave de activacion nueva para renovarla."
-            else:
-                msj = "Tu cuenta esta registrada, pero todavia no tiene una suscripcion activa. Canjea la clave que te dio el creador de OptiChek."
-            ctk.CTkLabel(
-                self.cuerpo, text=msj, font=("Segoe UI", 12),
-                text_color=ROJO if (vencido or inactiva) else GRIS, justify="left", wraplength=440,
-            ).pack(fill="x", pady=(6, 2))
+            msj = "Tu cuenta esta registrada, pero todavia no tiene una licencia activa."
+        ctk.CTkLabel(
+            self.cuerpo, text=msj, font=("Segoe UI", 12),
+            text_color=ROJO if (vencido or inactiva) else GRIS, justify="left", wraplength=440,
+        ).pack(fill="x", pady=(6, 2))
 
-            ctk.CTkLabel(self.cuerpo, text="Clave de activacion", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(10, 2))
-            self.ent_clave = ctk.CTkEntry(self.cuerpo, height=32, placeholder_text="XXXXXX-XXXX-XXXX")
-            self.ent_clave.pack(fill="x")
+        ctk.CTkLabel(
+            self.cuerpo, text=f"Licencia anual: {firebase_config.PRECIO_TEXTO}",
+            font=("Segoe UI", 15, "bold"), text_color=ACENTO, anchor="w",
+        ).pack(fill="x", pady=(10, 2))
+        if auto:
+            pasos = (
+                "1) Paga con el boton de abajo.\n"
+                "2) Cuando Mercado Pago confirme el pago, tu cuenta se activa sola.\n"
+                "3) No hace falta enviar tu email: la app detecta el pago automaticamente."
+            )
+        else:
+            pasos = (
+                "1) Paga con el boton de abajo.\n"
+                "2) Envia tu email de cuenta al creador:\n"
+                f"{firebase_config.CONTACTO_EMAIL}\n"
+                "3) Cuando te confirme, presiona 'Ya pague, verificar'."
+            )
+        ctk.CTkLabel(
+            self.cuerpo,
+            text=pasos,
+            font=("Segoe UI", 12), text_color=GRIS, justify="left", wraplength=440,
+        ).pack(fill="x", pady=(2, 4))
+        ctk.CTkLabel(
+            self.cuerpo, text=estado["email"], font=("Segoe UI", 13, "bold"),
+            text_color=TEXTO, anchor="w",
+        ).pack(fill="x")
+        if not auto:
             ctk.CTkButton(
+                self.cuerpo, text="Copiar mi email", height=28,
+                fg_color="transparent", text_color=GRIS, command=self._copiar_email,
+            ).pack(fill="x", pady=(2, 6))
+        ctk.CTkButton(
+            self.cuerpo, text="Pagar licencia (Mercado Pago)", height=38,
+            font=("Segoe UI", 14, "bold"), fg_color=ACENTO,
+            command=self._pagar,
+        ).pack(fill="x", pady=(2, 6))
+        if auto:
+            ctk.CTkLabel(
                 self.cuerpo,
-                text="Canjear clave",
-                height=38,
-                font=("Segoe UI", 14, "bold"),
-                command=self._canjear,
-            ).pack(fill="x", pady=(10, 6))
-            ctk.CTkButton(self.cuerpo, text="Pagar con tarjeta (Mercado Pago)", height=34,
-                          fg_color="transparent", border_width=1, border_color=ACENTO,
-                          text_color=ACENTO, command=self._pagar).pack(fill="x", pady=(0, 4))
-            ctk.CTkButton(self.cuerpo, text="Pagar por QR (escanear con celular)", height=34,
-                          fg_color="transparent", border_width=1, border_color=VERDE,
-                          text_color=VERDE, command=self._pagar_qr).pack(fill="x", pady=(0, 4))
+                text="Buscando el pago automaticamente...",
+                font=("Segoe UI", 11), text_color=TEXTO3,
+            ).pack(fill="x", pady=(0, 2))
 
         self.lbl_error = ctk.CTkLabel(self.cuerpo, text="", font=("Segoe UI", 12), text_color=ROJO, justify="left", wraplength=440)
         self.lbl_error.pack(pady=(8, 0))
@@ -461,7 +423,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         ctk.CTkButton(botones_fin, text="Cerrar sesion", height=30,
                       fg_color="transparent", border_width=1, border_color=BORDE,
                       text_color=ROJO, command=self._cerrar).pack(side="left", expand=True, fill="x", padx=(6, 0))
-        self.bind("<Return>", lambda e: self._verificar_pago() if manual else self._canjear())
+        self.bind("<Return>", lambda e: self._verificar_pago())
         if auto:
             self.after(1500, self._iniciar_poll)
 
@@ -501,10 +463,8 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         self.master._actualizar_titulo()
         if perfil.get("vence"):
             self.lbl_error.configure(text="Sesion iniciada. Tu suscripcion esta activa.")
-        elif nucleo.modo_manual():
-            self.lbl_error.configure(text="Sesion iniciada. Paga la licencia para activar el modo tecnico.")
         else:
-            self.lbl_error.configure(text="Sesion iniciada. Ingresa tu clave de activacion.")
+            self.lbl_error.configure(text="Sesion iniciada. Paga la licencia para activar el modo tecnico.")
 
     def _registrar(self):
         email = self.ent_email.get().strip()
@@ -521,11 +481,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self._renovar()
             self.master._actualizar_titulo()
             self.lbl_error.configure(
-                text=(
-                    "Cuenta creada. Paga la licencia para desbloquear el modo tecnico."
-                    if nucleo.modo_manual()
-                    else "Cuenta creada. Paga o canjea tu clave de activacion para desbloquear el modo tecnico."
-                ),
+                text="Cuenta creada. Paga la licencia para desbloquear el modo tecnico.",
                 text_color=VERDE,
             )
         else:
@@ -558,20 +514,6 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             text_color=VERDE,
         )
 
-    def _canjear(self):
-        clave = self.ent_clave.get().strip()
-        self.lbl_error.configure(text="Activando suscripcion...", text_color=TEXTO2)
-        self.update_idletasks()
-        try:
-            perfil = nucleo.canjear_clave(clave)
-        except Exception as e:
-            self.lbl_error.configure(text=str(e), text_color=ROJO)
-            return
-        self.lbl_error.configure(text="", text_color=VERDE)
-        self._renovar()
-        self.master._actualizar_titulo()
-        self.lbl_error.configure(text=f"Licencia activa hasta {perfil.get('vence')}. Tus PDFs llevan tu marca.", text_color=VERDE)
-
     def _pagar(self):
         self.lbl_error.configure(text="Preparando el pago...", text_color=TEXTO2)
         self.update_idletasks()
@@ -595,7 +537,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
                 text_color=VERDE,
             )
             self.after(1200, self._iniciar_poll)
-        elif nucleo.modo_manual():
+        else:
             email = nucleo._estado_cuenta().get("email", "")
             self.lbl_error.configure(
                 text=(
@@ -605,61 +547,6 @@ class DialogoModoTecnico(ctk.CTkToplevel):
                 ),
                 text_color=VERDE,
             )
-        else:
-            self.lbl_error.configure(
-                text="Se abrio la pagina de Mercado Pago para pagar. Cuando termines, presiona 'Ya pague, verificar'.",
-                text_color=VERDE,
-            )
-
-    def _pagar_qr(self):
-        self.lbl_error.configure(text="Generando QR de pago...", text_color=TEXTO2)
-        self.update_idletasks()
-        try:
-            qr_data, precio = nucleo.url_pago_qr()
-        except Exception as e:
-            self.lbl_error.configure(text=str(e), text_color=ROJO)
-            return
-        try:
-            import qrcode
-            from PIL import ImageTk
-            img = qrcode.make(qr_data, box_size=6, border=2)
-            tk_img = ImageTk.PhotoImage(img)
-        except Exception:
-            self.lbl_error.configure(
-                text="Falta la libreria del QR. Instala con: pip install qrcode[pil]",
-                text_color=ROJO,
-            )
-            return
-        dlg = ctk.CTkToplevel(self)
-        dlg.title("Pagar por QR")
-        dlg.configure(fg_color=FONDO)
-        dlg.resizable(False, False)
-        dlg.transient(self)
-        dlg.grab_set()
-        dlg.update_idletasks()
-        mx = self.winfo_rootx()
-        my = self.winfo_rooty()
-        mw = self.winfo_width()
-        mh = self.winfo_height()
-        w, h = 380, 480
-        dlg.geometry(f"{w}x{h}+{max(10, mx + (mw - w) // 2)}+{max(10, my + (mh - h) // 2)}")
-        ctk.CTkLabel(dlg, text="Escanea este QR con tu app de Mercado Pago", font=("Segoe UI", 15, "bold"), text_color=TEXTO).pack(pady=(18, 4))
-        ctk.CTkLabel(dlg, text="Abri Mercado Pago en tu celular, tocá\n'Pagar' y escaneá el codigo.", font=("Segoe UI", 12), text_color=GRIS, justify="center").pack()
-        lbl_img = ctk.CTkLabel(dlg, image=tk_img, text="")
-        lbl_img._tk_img = tk_img
-        lbl_img.pack(pady=10)
-        monto = ""
-        try:
-            if precio is not None and float(precio) > 0:
-                monto = "$" + f"{float(precio):,.0f}".replace(",", ".")
-        except (TypeError, ValueError):
-            monto = ""
-        ctk.CTkLabel(dlg, text=("Monto: " + monto) if monto else "Licencia OptiChek - 1 anio",
-                      font=("Segoe UI", 13, "bold"), text_color=ACENTO).pack()
-        ctk.CTkLabel(dlg, text="Valido 30 minutos", font=("Segoe UI", 11), text_color=TEXTO3).pack(pady=(2, 8))
-        ctk.CTkButton(dlg, text="Cerrar", height=34, fg_color="transparent", border_width=1, border_color=BORDE,
-                      text_color=TEXTO, command=dlg.destroy).pack(pady=(0, 14))
-        self.lbl_error.configure(text="QR generado. El cliente escanea y paga con su app de Mercado Pago.", text_color=VERDE)
 
     def _verificar_pago(self):
         self.lbl_error.configure(text="Verificando el pago...", text_color=TEXTO2)
@@ -683,17 +570,13 @@ class DialogoModoTecnico(ctk.CTkToplevel):
                 ),
                 text_color=TEXTO2,
             )
-        elif nucleo.modo_manual():
+        else:
             self.lbl_error.configure(
                 text=(
                     "Todavia no esta activada. Envia tu email al creador y volve a "
                     "intentar cuando te confirme la activacion."
                 ),
                 text_color=TEXTO2,
-            )
-        else:
-            self.lbl_error.configure(
-                text="Todavia no se confirma el pago. Espera unos segundos y volve a intentar.", text_color=TEXTO2
             )
 
     def _vivo(self):

@@ -103,15 +103,15 @@ El ejecutable queda en `dist\OptiChek.exe`. Requiere Python 3.12+.
 | `nucleo.py` | Motor: escaneo (WMI/psutil), diagnóstico, historial, informes HTML/PDF, cuentas y licencias |
 | `diagnostico.py` | Interfaz gráfica (CustomTkinter) |
 | `firebase_config.py` | Configuración pública de Firebase (API key web, proyecto, región) |
-| `functions/` | Cloud Functions: canje de claves, checkout y webhook de Mercado Pago (opcional, requiere Blaze) |
-| `admin/mercadopago_webhook_appsscript.js` | Webhook gratuito de Mercado Pago para Apps Script (sin Blaze) |
+| `admin/admin_gui.py` | Ventana de administración: técnicos, licencias, pagos, sesiones y Firestore (solo creador) |
+| `admin/admin_api.py` | Backend de la ventana de administración (Firestore + Firebase Auth) |
+| `admin/mercadopago_webhook_appsscript.js` | Web App de Apps Script: checkout y verificación de pagos |
 | `admin/appsscript.json` | Manifiesto del Web App de Apps Script |
 | `firestore.rules` | Reglas de seguridad de Firestore |
-| `admin/generar_clave.py` | Genera claves de activación (modo automático con Blaze) |
-| `admin/activar_licencia.py` | Activa o renueva una licencia a mano (modo manual, sin Blaze) |
+| `admin/activar_licencia.py` | Activa o renueva una licencia a mano (modo manual) |
 | `admin/Hacer_Tecnico.bat` | Activa una licencia de prueba con la service account |
 | `admin/Hacer_Tecnico_Sin_Service_Account.bat` | Activa una licencia de prueba usando Firebase CLI |
-| `admin/herramientas/` | Script auxiliar para activar técnicos de prueba |
+| `admin/herramientas/` | Scripts auxiliares (activar técnicos y obtener token de Firebase CLI) |
 | `admin/requirements-admin.txt` | Dependencias solo para administrar licencias |
 | `docs/FIREBASE.md` | Guía de configuración y administración de Firebase |
 | `compilar.bat` | Compila el ejecutable con PyInstaller |
@@ -127,14 +127,23 @@ Los umbrales del diagnóstico (batería mínima, % de RAM aceptable, etc.) son c
 
 Las cuentas y licencias usan Firebase Auth y Firestore. La guía de puesta en marcha está en [`docs/FIREBASE.md`](docs/FIREBASE.md).
 
-La app viene en **modo manual** (`MODO_MANUAL = True` en `firebase_config.py`): no necesita Cloud Functions ni Blaze. Hay dos formas de activar la licencia:
+La app no usa Cloud Functions ni plan Blaze. Hay dos formas de activar la licencia:
 
-- **Automática y gratis (recomendada):** publicá el Web App de Apps Script de la sección 7 de [`docs/FIREBASE.md`](docs/FIREBASE.md), poné su URL en `URL_CHECKOUT` y la cuenta se activa sola al acreditarse el pago.
-- **Manual:** el cliente paga, te envía su email y lo activás con `admin/activar_licencia.py`.
-
-Si más adelante activás Blaze, poné `MODO_MANUAL = False`, desplegá las funciones y quitá `URL_CHECKOUT` para usar el backend propio.
+- **Automática y gratis (recomendada):** publicá el Web App de Apps Script de [`docs/FIREBASE.md`](docs/FIREBASE.md), poné su URL en `URL_CHECKOUT` y la cuenta se activa sola al acreditarse el pago.
+- **Manual:** el cliente paga, te envía su email y lo activás con `admin/activar_licencia.py` o desde la ventana de administración.
 
 Para pruebas internas, el creador puede activar licencias gratis a cualquier cuenta con `admin/Hacer_Tecnico.bat` o `admin/Hacer_Tecnico_Sin_Service_Account.bat`. El procedimiento está en [`docs/FIREBASE.md`](docs/FIREBASE.md).
+
+## Administración
+
+La ventana de administración permite ver, agregar, editar y eliminar técnicos, licencias, pagos, sesiones y cualquier colección de Firestore sin abrir la consola:
+
+```bat
+firebase login
+python admin/admin_gui.py
+```
+
+También acepta una service account con `FIREBASE_SERVICE_ACCOUNT` o eligiendo el JSON desde la ventana. **No se incluye en `OptiChek.exe`** y la service account nunca debe distribuirse.
 
 ## Privacidad
 

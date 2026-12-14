@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.35"
+VERSION = "3.36"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -192,7 +192,6 @@ def _parse_fecha(s):
 
 FIREBASE_API_KEY = firebase_config.API_KEY
 FIREBASE_PROJECT_ID = firebase_config.PROJECT_ID
-FIREBASE_REGION = firebase_config.REGION
 VALIDAR_CADA_SEG = 300
 _CUENTA_CLAVES = (
     "email",
@@ -273,10 +272,6 @@ def _fb_error(resp):
         "UNAUTHORIZED": "Sesion no valida. Volve a iniciar sesion.",
         "NO_AUTENTICADO": "Sesion no valida. Volve a iniciar sesion.",
         "AUTH_REQUERIDA": "Sesion no valida. Volve a iniciar sesion.",
-        "CLAVE_INVALIDA_O_USADA": "La clave de activacion no existe o ya fue usada.",
-        "CLAVE_REQUERIDA": "Ingresa la clave de activacion.",
-        "PRICE_NO_CONFIGURADO": "El pago no esta configurado en el servidor.",
-        "POS_NO_CONFIGURADO": "El pago por QR no esta configurado en el servidor.",
         "MP_ERROR": "Mercado Pago rechazo la operacion. Intenta de nuevo en unos minutos.",
         "DB_ERROR": "No se pudo guardar la licencia. Intenta de nuevo.",
         "TECNICO_NO_EXISTE": "Tu cuenta no esta registrada. Volve a iniciar sesion.",
@@ -323,17 +318,6 @@ def _fb_auth(ruta, cuerpo, timeout=20):
         "POST",
         None,
         cuerpo,
-        timeout,
-    )
-
-
-def _fb_funcion(nombre, access, cuerpo=None, timeout=60):
-    _fb_config()
-    return _fb_json(
-        f"https://{FIREBASE_REGION}-{FIREBASE_PROJECT_ID}.cloudfunctions.net/{nombre}",
-        "POST",
-        access,
-        cuerpo or {},
         timeout,
     )
 
@@ -717,31 +701,9 @@ def recuperar_cuenta(email):
     )
 
 
-def modo_manual():
-    """True si la activacion es manual (sin Cloud Functions / sin Blaze)."""
-    return bool(getattr(firebase_config, "MODO_MANUAL", False))
-
-
 def pago_automatico():
     """True si el pago se acredita solo (checkout + webhook configurados)."""
     return bool(getattr(firebase_config, "PAGO_AUTOMATICO", False))
-
-
-def canjear_clave(clave):
-    if modo_manual():
-        raise ValueError(
-            "La activacion es manual: paga la licencia y envia tu email al creador "
-            "para que la active. Despues presiona 'Ya pague, verificar'."
-        )
-    clave = (clave or "").strip()
-    if not clave:
-        raise ValueError("Ingresa la clave de activacion.")
-    access = _fb_access_valido()
-    _fb_funcion("canjearClave", access, {"clave": clave}, timeout=40)
-    perfil = _perfil(access)
-    _guardar_cuenta({"last_net": time.time()})
-    _guardar_perfil_local(perfil)
-    return perfil
 
 
 def guardar_tecnico(logo="", whatsapp=""):
@@ -763,58 +725,40 @@ def guardar_tecnico(logo="", whatsapp=""):
 def url_pago():
     """Devuelve la URL de pago.
 
-    Con PAGO_AUTOMATICO usa el Web App que crea una orden por cuenta
-    (asi el pago queda asociado al UID). Sin el, usa el link fijo de Mercado Pago.
+    Si URL_CHECKOUT esta configurada, el Web App de Apps Script crea una orden
+    por cuenta (asi el pago queda asociado al UID). Si no, usa el link fijo de
+    Mercado Pago y el creador activa la licencia a mano.
     """
-    if modo_manual():
-        destino = str(getattr(firebase_config, "URL_CHECKOUT", "") or "").strip()
-        if destino:
-            est = _estado_cuenta()
-            if not est["tecnico_id"]:
-                return firebase_config.LINK_PAGO
-            try:
-                resp = requests.post(
-                    destino,
-                    json={
-                        "action": "checkout",
-                        "uid": est["tecnico_id"],
-                        "email": est["email"],
-                    },
-                    timeout=30,
-                    verify=_ca_verify(),
-                )
-            except requests.RequestException:
-                raise ValueError(
-                    "No se pudo conectar con el sistema de pagos. Revisa tu conexion."
-                )
-            try:
-                datos = resp.json()
-            except ValueError:
-                datos = {}
-            url = str(datos.get("init_point") or "").strip()
-            if url:
-                return url
-            detalle = str(datos.get("error") or "").strip()
-            raise ValueError(detalle or "No se pudo preparar el pago.")
-        return firebase_config.LINK_PAGO
-    acceso = _fb_access_valido()
-    resp = _fb_funcion("checkoutUser", acceso, {})
-    url = resp.get("init_point")
-    if not url:
-        raise ValueError("No se pudo preparar el pago (¿pago no configurado?).")
-    return url
-
-
-def url_pago_qr():
-    """Crea una orden QR dinamica en Mercado Pago y devuelve (qr_data, precio)."""
-    if modo_manual():
-        raise ValueError("El pago por QR no esta disponible en modo manual.")
-    acceso = _fb_access_valido()
-    resp = _fb_funcion("checkoutQr", acceso, {})
-    qr_data = resp.get("qr_data")
-    if not qr_data:
-        raise ValueError("No se pudo generar el QR de pago.")
-    return qr_data, resp.get("precio")
+    destino = str(getattr(firebase_config, "URL_CHECKOUT", "") or "").strip()
+    if destino:
+        est = _estado_cuenta()
+        if not est["tecnico_id"]:
+            return firebase_config.LINK_PAGO
+        try:
+            resp = requests.post(
+                destino,
+                json={
+                    "action": "checkout",
+                    "uid": est["tecnico_id"],
+                    "email": est["email"],
+                },
+                timeout=30,
+                verify=_ca_verify(),
+            )
+        except requests.RequestException:
+            raise ValueError(
+                "No se pudo conectar con el sistema de pagos. Revisa tu conexion."
+            )
+        try:
+            datos = resp.json()
+        except ValueError:
+            datos = {}
+        url = str(datos.get("init_point") or "").strip()
+        if url:
+            return url
+        detalle = str(datos.get("error") or "").strip()
+        raise ValueError(detalle or "No se pudo preparar el pago.")
+    return firebase_config.LINK_PAGO
 
 
 def verificar_pago_webapp(uid):
