@@ -304,24 +304,27 @@ function evaluarOrden(ordenId, pid, token, precio, dias) {
     };
   }
 
+  var pagado = Number(orden.total_paid_amount || orden.total_amount || 0);
+  var marca = 'orden_' + ordenId;
+
+  // Si la orden ya se acredito, no se vuelve a evaluar. Evita mandar alertas
+  // de "monto menor" si despues se cambia el precio de la licencia.
+  if (existeDoc(pid, 'pagos/' + marca)) {
+    return { ok: true, nota: 'ya_acreditado', monto: pagado };
+  }
+
   var moneda = String(orden.currency || orden.currency_id || 'ARS').toUpperCase();
   if (moneda && moneda !== 'ARS') {
     avisarAdmin('Pago OptiChek en otra moneda', 'Orden ' + ordenId + ' en ' + moneda);
     return { ok: false, nota: 'moneda_incorrecta' };
   }
 
-  var pagado = Number(orden.total_paid_amount || orden.total_amount || 0);
   if (precio > 0 && pagado + 0.01 < precio) {
     avisarAdmin(
       'Pago OptiChek con monto menor',
       'Orden ' + ordenId + ' por $' + pagado + ' (esperado $' + precio + ')'
     );
     return { ok: false, nota: 'monto_incorrecto', monto: pagado };
-  }
-
-  var marca = 'orden_' + ordenId;
-  if (existeDoc(pid, 'pagos/' + marca)) {
-    return { ok: true, nota: 'ya_acreditado', monto: pagado };
   }
 
   var uid = String(orden.external_reference || '');
@@ -441,6 +444,14 @@ function procesarPago(pagoId, pid, token, precio, dias, origen) {
   if (!pago || String(pago.status) !== 'approved') {
     return responder({ ok: true, nota: 'no_aprobado', estado: pago && pago.status });
   }
+
+  // Si el pago ya se acredito, no se vuelve a evaluar (evita alertas de monto
+  // si despues cambia el precio de la licencia).
+  var marca = 'pago_' + pagoId;
+  if (existeDoc(pid, 'pagos/' + marca)) {
+    return responder({ ok: true, nota: 'ya_acreditado' });
+  }
+
   if (pago.currency_id && String(pago.currency_id).toUpperCase() !== 'ARS') {
     avisarAdmin('Pago OptiChek en otra moneda', 'Pago ' + pagoId + ' en ' + pago.currency_id);
     return responder({ ok: false, nota: 'moneda_incorrecta' });
@@ -451,11 +462,6 @@ function procesarPago(pagoId, pid, token, precio, dias, origen) {
       'Pago ' + pagoId + ' por $' + pago.transaction_amount + ' (esperado $' + precio + ')'
     );
     return responder({ ok: false, nota: 'monto_incorrecto' });
-  }
-
-  var marca = 'pago_' + pagoId;
-  if (existeDoc(pid, 'pagos/' + marca)) {
-    return responder({ ok: true, nota: 'ya_acreditado' });
   }
 
   var uid = String(
