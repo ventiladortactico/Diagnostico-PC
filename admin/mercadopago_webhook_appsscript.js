@@ -86,7 +86,7 @@ function doGet(e) {
   return responder({
     ok: true,
     servicio: 'optichek-webhook',
-    version: '2.2',
+    version: '2.3',
     api: 'orders',
     ahora: new Date().toISOString()
   });
@@ -401,17 +401,34 @@ function verificarCuenta(params, cuerpo) {
 
   var nota = 'sin_orden';
   var monto = null;
+
+  // Se consulta la ultima orden creada. Si esa todavia no se pago, tambien se
+  // mira la orden del ultimo pago acreditado: el cliente pudo haber pagado una
+  // orden anterior y despues abrir el checkout otra vez sin pagar.
+  var candidatas = [];
   var ordenId = String(cuenta.ultima_orden || '').trim();
-  if (ordenId) {
+  if (ordenId) candidatas.push(ordenId);
+  var pagoPrevio = String(cuenta.ultimo_pago || '').trim();
+  if (pagoPrevio.indexOf('orden_') === 0) {
+    var ordenPrevia = pagoPrevio.slice('orden_'.length).trim();
+    if (ordenPrevia && candidatas.indexOf(ordenPrevia) < 0) candidatas.push(ordenPrevia);
+  }
+
+  for (var i = 0; i < candidatas.length; i++) {
     try {
-      var resultado = evaluarOrden(ordenId, pid, token, precio, dias);
+      var resultado = evaluarOrden(candidatas[i], pid, token, precio, dias);
       nota = resultado.nota || '';
       if (resultado.monto !== undefined) monto = resultado.monto;
+      // Si esta orden se acredito (ahora o antes), no hace falta mirar otras.
+      if (nota === 'acreditado' || nota === 'ya_acreditado' ||
+          nota === 'activacion_reciente') {
+        break;
+      }
     } catch (error) {
       // Orden vieja o inexistente: no se avisa al admin para no llenarlo de
       // emails cada vez que la app consulta.
-      nota = 'orden_error';
-      console.error('No se pudo consultar la orden ' + ordenId + ': ' + error);
+      if (!nota || nota === 'sin_orden') nota = 'orden_error';
+      console.error('No se pudo consultar la orden ' + candidatas[i] + ': ' + error);
     }
   }
 

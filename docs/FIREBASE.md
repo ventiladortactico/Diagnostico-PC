@@ -224,10 +224,10 @@ Sin `URL_CHECKOUT`, la app sigue con el link fijo y la activación manual.
 Abrí la URL `/exec` en el navegador. Tiene que devolver:
 
 ```json
-{"ok":true,"servicio":"optichek-webhook","version":"2.2","api":"orders","ahora":"..."}
+{"ok":true,"servicio":"optichek-webhook","version":"2.3","api":"orders","ahora":"..."}
 ```
 
-Si sigue devolviendo `"version":"2.1"`:
+Si sigue devolviendo `"version":"2.1"` o `"version":"2.2"`:
 
 1. Confirmá que el proyecto de Apps Script es el mismo de la URL `/exec`
    (no otro proyecto).
@@ -236,13 +236,16 @@ Si sigue devolviendo `"version":"2.1"`:
 3. Guardá `Código.gs` y volvé a implementar como **Nueva versión**.
 4. Esperá un minuto (Apps Script puede cachear) y recargá la URL.
 
-La versión 2.2 corrige dos cosas:
+La versión 2.3 corrige tres cosas:
 
 - dos órdenes distintas pagadas seguidas (por ejemplo, dos renovaciones) se
   acreditan las dos; el bloqueo de 15 minutos solo aplica entre una orden y su
   pago de la misma compra;
 - una orden ya acreditada devuelve `ya_acreditado` y no vuelve a evaluar el
-  monto, así que cambiar `MP_PRICE` no genera alertas falsas.
+  monto, así que cambiar `MP_PRICE` no genera alertas falsas;
+- al verificar una cuenta, si la última orden creada todavía no está paga, el
+  Web App también consulta la orden del último pago acreditado. Así detecta el
+  pago aunque el cliente haya abierto el checkout otra vez sin pagar.
 
 ### 7.5 Probar sin pagar el precio final
 
@@ -292,10 +295,10 @@ desde la ventana de administración.
 
 | Síntoma | Causa probable | Solución |
 |---|---|---|
-| El health devuelve `2.1` | Se editó otra implementación o no se publicó la nueva versión | Revisar “Administrar implementaciones” y volver a implementar la misma URL |
+| El health devuelve `2.1` o `2.2` | Se editó otra implementación o no se publicó la nueva versión | Revisar “Administrar implementaciones” y volver a implementar la misma URL hasta ver `2.3` |
 | El checkout cobra $100 | `MP_PRICE` quedó en 100 | Poner `MP_PRICE = 29990` |
-| Llega “monto menor” con una orden vieja | La 2.1 evalúa el monto antes de ver que ya estaba acreditada | Desplegar la 2.2 |
-| Dos renovaciones seguidas: la segunda no acredita | La 2.1 bloquea cualquier segunda acreditación en 15 minutos | Desplegar la 2.2 |
+| Llega “monto menor” con una orden vieja | Una versión anterior evalúa el monto antes de ver que ya estaba acreditada | Desplegar la 2.3 |
+| Dos renovaciones seguidas: la segunda no acredita | Una versión anterior bloquea cualquier segunda acreditación en 15 minutos | Desplegar la 2.3 |
 | La app no detecta el pago | El diálogo de licencia está cerrado o no hay red | Abrir **Modo técnico**, dejar el diálogo abierto y esperar el polling |
 | La app muestra “cuenta inactiva” | `estado` vale `inactivo`/`suspendido`/`baja` | Reactivar desde la ventana de administración |
 | Error 403 al conectar la ventana | La cuenta no es del proyecto o la service account no tiene permisos | Usar la cuenta dueña o `firebase login` |
