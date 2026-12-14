@@ -246,6 +246,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         self._poll_intentos = 0
         self._poll_cola = None
         self._poll_job = None
+        self._vence_antes = None
         self._vista_licencia()
 
     def _renovar(self):
@@ -581,6 +582,9 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             return
         import webbrowser
 
+        # Se guarda el vencimiento actual para poder detectar una renovacion
+        # (la cuenta ya estaba activa y el pago extiende la fecha).
+        self._vence_antes = nucleo._estado_cuenta().get("vence")
         webbrowser.open(url)
         if nucleo.pago_automatico():
             self.lbl_error.configure(
@@ -668,7 +672,9 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         if nucleo.tecnico_licenciado():
             self._renovar()
             self.master._actualizar_titulo()
-            self.lbl_error.configure(text="Licencia activa. Modo tecnico habilitado.", text_color=VERDE)
+            vence = nucleo._estado_cuenta().get("vence")
+            texto = "Licencia activa" + (f" hasta {vence}" if vence else "") + ". Modo tecnico habilitado."
+            self.lbl_error.configure(text=texto, text_color=VERDE)
         elif nucleo.pago_automatico():
             self.lbl_error.configure(
                 text=(
@@ -700,7 +706,9 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         """Empieza a consultar el estado del pago sin bloquear la interfaz."""
         if not self._vivo() or not nucleo.pago_automatico():
             return
-        if nucleo.tecnico_licenciado():
+        # Si ya esta licenciada solo se hace polling cuando se inicio una
+        # renovacion (hay un vencimiento anterior guardado).
+        if nucleo.tecnico_licenciado() and getattr(self, "_vence_antes", None) is None:
             return
         if getattr(self, "_poll_activo", False):
             return
@@ -749,14 +757,20 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self.lbl_error.configure(text=error, text_color=ROJO)
             return
         self._poll_intentos += 1
-        if nucleo.tecnico_licenciado():
+        lic = nucleo.tecnico_licenciado()
+        antes = getattr(self, "_vence_antes", None)
+        vence_ahora = nucleo._estado_cuenta().get("vence")
+        renovada = bool(lic and antes is not None and vence_ahora is not None and vence_ahora > antes)
+        if lic and (antes is None or renovada):
             self._detener_poll()
+            self._vence_antes = None
             self._renovar()
             self.master._actualizar_titulo()
-            self.lbl_error.configure(
-                text="Pago acreditado. Modo tecnico habilitado automaticamente.",
-                text_color=VERDE,
-            )
+            if renovada:
+                texto = f"Pago acreditado. Licencia renovada hasta {vence_ahora}."
+            else:
+                texto = "Pago acreditado. Modo tecnico habilitado automaticamente."
+            self.lbl_error.configure(text=texto, text_color=VERDE)
             return
         if self._poll_intentos >= 75:
             self._detener_poll()

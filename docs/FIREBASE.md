@@ -300,6 +300,8 @@ Al estar configurada, `PAGO_AUTOMATICO` se activa solo:
   `estado: activa` si el pago está acreditado;
 - el webhook, si llega, hace lo mismo por su cuenta (doble vía, idempotente);
 - la app habilita el modo técnico sin que el usuario haga nada;
+- si la cuenta ya estaba activa y se renueva, la app también hace polling y
+  actualiza el vencimiento cuando el pago se acredita (sin reiniciar);
 - te llega un email (y opcionalmente Telegram) con cuenta, monto y vencimiento;
 - si el pago no se puede asociar a una cuenta, te llega una alerta para
   revisarlo a mano.
@@ -365,8 +367,10 @@ Para probar el pago real sin otra cuenta:
   solo activa si Mercado Pago devuelve la orden acreditada; no acepta montos,
   ids ni fechas que mande el cliente.
 - Si Mercado Pago manda la notificación de la order y la del pago casi juntas,
-  la cuenta guarda `ultima_activacion` / `ultimo_pago` y evita acreditar dos
-  veces la misma compra.
+  se acredita solo la primera (ventana de 15 minutos). Las marcas son
+  `orden_<id>` y `pago_<id>`: el bloqueo solo aplica entre una order y un pago,
+  así que dos órdenes distintas pagadas seguidas —por ejemplo, dos
+  renovaciones— se acreditan las dos.
 - El token de Mercado Pago y el secreto viven solo en Apps Script, nunca en el
   `.exe`.
 

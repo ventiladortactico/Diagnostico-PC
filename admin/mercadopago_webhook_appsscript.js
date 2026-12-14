@@ -86,7 +86,7 @@ function doGet(e) {
   return responder({
     ok: true,
     servicio: 'optichek-webhook',
-    version: '2.1',
+    version: '2.2',
     api: 'orders',
     ahora: new Date().toISOString()
   });
@@ -299,7 +299,8 @@ function evaluarOrden(ordenId, pid, token, precio, dias) {
       ok: true,
       nota: 'orden_no_acreditada',
       estado: estado,
-      detalle: detalle
+      detalle: detalle,
+      monto: Number(orden.total_paid_amount || 0)
     };
   }
 
@@ -315,12 +316,12 @@ function evaluarOrden(ordenId, pid, token, precio, dias) {
       'Pago OptiChek con monto menor',
       'Orden ' + ordenId + ' por $' + pagado + ' (esperado $' + precio + ')'
     );
-    return { ok: false, nota: 'monto_incorrecto' };
+    return { ok: false, nota: 'monto_incorrecto', monto: pagado };
   }
 
   var marca = 'orden_' + ordenId;
   if (existeDoc(pid, 'pagos/' + marca)) {
-    return { ok: true, nota: 'ya_acreditado' };
+    return { ok: true, nota: 'ya_acreditado', monto: pagado };
   }
 
   var uid = String(orden.external_reference || '');
@@ -339,11 +340,11 @@ function evaluarOrden(ordenId, pid, token, precio, dias) {
         'Orden ID: ' + ordenId + '\n\n' +
         'Revisalo en Mercado Pago y activa la cuenta a mano si corresponde.'
     );
-    return { ok: true, nota: 'sin_cuenta' };
+    return { ok: true, nota: 'sin_cuenta', monto: pagado };
   }
 
   if (activacionReciente(cuenta, marca)) {
-    return { ok: true, nota: 'activacion_reciente', uid: cuenta.uid };
+    return { ok: true, nota: 'activacion_reciente', uid: cuenta.uid, monto: pagado };
   }
 
   var nueva = sumarDias(cuenta.vence, dias);
@@ -372,7 +373,7 @@ function evaluarOrden(ordenId, pid, token, precio, dias) {
       'Activacion: automatica'
   );
 
-  return { ok: true, nota: 'acreditado', uid: cuenta.uid, vence: nueva };
+  return { ok: true, nota: 'acreditado', uid: cuenta.uid, vence: nueva, monto: pagado };
 }
 
 // ---------------------------------------------------------------------------
@@ -396,11 +397,13 @@ function verificarCuenta(params, cuerpo) {
   if (!cuenta) return responder({ ok: false, nota: 'sin_cuenta', uid: uid });
 
   var nota = 'sin_orden';
+  var monto = null;
   var ordenId = String(cuenta.ultima_orden || '').trim();
   if (ordenId) {
     try {
       var resultado = evaluarOrden(ordenId, pid, token, precio, dias);
       nota = resultado.nota || '';
+      if (resultado.monto !== undefined) monto = resultado.monto;
     } catch (error) {
       // Orden vieja o inexistente: no se avisa al admin para no llenarlo de
       // emails cada vez que la app consulta.
@@ -415,7 +418,9 @@ function verificarCuenta(params, cuerpo) {
     nota: nota,
     uid: uid,
     activo: cuentaVigente(despues),
-    vence: despues.vence || ''
+    vence: despues.vence || '',
+    precio: precio,
+    monto: monto
   });
 }
 
@@ -509,12 +514,18 @@ function procesarPago(pagoId, pid, token, precio, dias, origen) {
 }
 
 // Evita acreditar dos veces la misma compra cuando Mercado Pago manda tanto la
-// notificacion de la order como la del pago.
+// notificacion de la order (orden_<id>) como la del pago (pago_<id>).
+// Solo frena marcas de distinto tipo: dos orders distintas pagadas con pocos
+// minutos de diferencia (por ejemplo, renovar dos veces seguidas) se acreditan
+// las dos.
 function activacionReciente(cuenta, marca) {
   var ultima = Date.parse(cuenta.ultima_activacion || '');
   if (!ultima) return false;
   if (Date.now() - ultima > 15 * 60 * 1000) return false;
-  return !!cuenta.ultimo_pago && cuenta.ultimo_pago !== marca;
+  if (!cuenta.ultimo_pago || cuenta.ultimo_pago === marca) return false;
+  var tipoNuevo = String(marca).split('_')[0];
+  var tipoUltimo = String(cuenta.ultimo_pago).split('_')[0];
+  return tipoNuevo !== tipoUltimo;
 }
 
 function firmaValida(e, secreto, dataId) {
