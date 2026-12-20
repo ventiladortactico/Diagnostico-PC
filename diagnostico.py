@@ -567,14 +567,18 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         try:
             import qrcode
 
-            imagen = qrcode.make(url, box_size=6, border=2)
+            qr = qrcode.make(url, box_size=6 if len(url) <= 120 else 5, border=2)
+            # qrcode 8.x devuelve un PilImage (envoltorio), no un PIL.Image:
+            # hay que sacar la imagen real para que CTkImage la acepte.
+            imagen = qr.get_image() if hasattr(qr, "get_image") else qr
+            if hasattr(imagen, "convert"):
+                imagen = imagen.convert("RGB")
             foto = ctk.CTkImage(light_image=imagen, dark_image=imagen, size=imagen.size)
-        except Exception:
-            webbrowser.open(url)
+        except Exception as e:
             self.lbl_error.configure(
                 text=(
-                    "No se pudo dibujar el QR (falta la libreria). Se abrio el "
-                    "pago en el navegador. Instala con: pip install qrcode[pil]"
+                    "No se pudo dibujar el QR: "
+                    f"{type(e).__name__}: {e}"
                 ),
                 text_color=ROJO,
             )
