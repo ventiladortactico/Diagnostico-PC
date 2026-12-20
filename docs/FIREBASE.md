@@ -13,7 +13,7 @@ Pago, verifica la orden y escribe en Firestore.
 - Los valores públicos están en `firebase_config.py`. Se pueden sobreescribir
   sin recompilar con `OPTICHEK_FIREBASE_API_KEY` y `OPTICHEK_FIREBASE_PROJECT_ID`.
 - La URL del Web App se configura en `URL_CHECKOUT`. Si está vacía, la app usa
-  el link fijo `LINK_PAGO` y la activación queda manual.
+  el enlace opcional `OPTICHEK_LINK_PAGO` y la activación queda manual.
 
 ## 2. Habilitar en la consola de Firebase
 
@@ -34,97 +34,18 @@ firebase deploy --only firestore:rules,firestore:indexes
 `firestore.rules` deja que cada técnico lea y edite **solo su perfil**, y
 bloquea por completo `pagos`, `suscripciones`, `sessions` y las colecciones de
 pagos. La licencia (`vence`) y el estado solo los escribe el backend
-(Apps Script o las herramientas de administración con permisos de Admin).
+(Apps Script).
 
-## 4. Formas de activar una licencia
+## 4. Licencias
 
-| Forma | Cuándo usarla | Quién escribe |
-|---|---|---|
-| **Automática con Apps Script** | Recomendada para clientes reales | El Web App, al verificar la orden de Mercado Pago |
-| **Manual desde la ventana de administración** | Pruebas, licencias gratis o pagos que no se asociaron | El creador, con permisos de administrador |
-| **Manual por terminal** | Pruebas rápidas o automatización | `admin/activar_licencia.py` o el script Node |
+- La licencia se acredita automáticamente cuando el Web App verifica el pago de Mercado Pago de la orden asociada a la cuenta.
+- Si la activación automática no está configurada, el creador puede activar o renovar la licencia manualmente.
+- Una cuenta con `vence` en el futuro está activa; la app considera **inactiva** una cuenta cuando `estado` vale `inactivo`, `suspendido`, `bloqueado` o `baja`, sin importar el vencimiento.
+- El email de la cuenta debe estar verificado para iniciar sesión.
 
-## 5. Ventana de administración (solo creador)
+## 5. Activación automática con Apps Script
 
-```bat
-pip install -r admin/requirements-admin.txt
-firebase login
-python admin/admin_gui.py
-```
-
-La ventana usa la sesión de Firebase CLI. Si preferís una service account:
-
-```bat
-set FIREBASE_SERVICE_ACCOUNT=C:\ruta\service-account.json
-python admin/admin_gui.py
-```
-
-Desde la ventana se puede:
-
-- buscar técnicos por email, nombre o UID;
-- crear cuentas y editar el perfil;
-- activar o renovar la licencia (días o fecha exacta);
-- quitar la licencia, inactivar/reactivar y bloquear/habilitar el acceso;
-- verificar el email y enviar el restablecimiento de contraseña;
-- eliminar la cuenta, el perfil y la sesión;
-- ver, crear, editar y eliminar pagos, sesiones, suscripciones y cualquier
-  documento de Firestore.
-
-La ventana **no se incluye en `OptiChek.exe`**. La service account nunca debe
-subirse al repositorio ni distribuirse.
-
-### Service account
-
-1. Consola de Firebase → ⚙️ **Configuración del proyecto** → **Cuentas de servicio**.
-2. **Generar nueva clave privada** → se descarga un `.json`.
-3. Guardalo fuera del repositorio y apuntá `FIREBASE_SERVICE_ACCOUNT` a esa ruta
-   (o elegilo desde la ventana).
-
-No requiere Blaze.
-
-## 6. Activar licencias por terminal
-
-```bat
-pip install -r admin/requirements-admin.txt
-set FIREBASE_SERVICE_ACCOUNT=C:\ruta\service-account.json
-
-python admin/activar_licencia.py cliente@email.com 365
-python admin/activar_licencia.py cliente@email.com --vence 2027-12-08
-python admin/activar_licencia.py cliente@email.com --ver
-python admin/activar_licencia.py cliente@email.com --quitar
-python admin/activar_licencia.py cliente@email.com --deshabilitar
-python admin/activar_licencia.py cliente@email.com --habilitar
-python admin/activar_licencia.py cliente@email.com --inactivar
-python admin/activar_licencia.py cliente@email.com --reactivar
-```
-
-Después, el cliente presiona **“Ya pagué, verificar”** en la app (o **“Verificar
-ahora”** si la activación automática está configurada) y la app lee el nuevo
-`vence`.
-
-### Licencias de prueba gratis
-
-Un “técnico” es simplemente una cuenta con `vence` en el futuro. No hay un rol
-aparte ni hace falta pagar: la herramienta de administración no cobra nada,
-solo escribe la fecha.
-
-1. La persona abre `OptiChek.exe` y crea su cuenta desde **Modo técnico →
-   Crear cuenta**.
-2. Te pasa su email.
-3. La activás desde `admin/admin_gui.py` o con `admin/Hacer_Tecnico.bat`.
-4. La persona inicia sesión y ya entra como técnico.
-
-Para cuentas de prueba, marcá el email como verificado desde la ventana (o
-respondé **s** en `Hacer_Tecnico.bat`). Para clientes reales, dejalos confirmar
-su correo normalmente.
-
-La app considera **inactiva** una cuenta cuando el campo `estado` vale
-`inactivo`, `suspendido`, `bloqueado` o `baja` (sin importar el vencimiento).
-Para volver a habilitarla, usá **Reactivar** o activala de nuevo con días.
-
-## 7. Activación automática con Apps Script
-
-### 7.1 Crear la aplicación en Mercado Pago
+### 5.1 Crear la aplicación en Mercado Pago
 
 1. Entrá a **Tus integraciones → Crear aplicación**.
 2. Elegí **Pagos online → Checkout Pro**.
@@ -132,7 +53,7 @@ Para volver a habilitarla, usá **Reactivar** o activala de nuevo con días.
 4. Dejá la aplicación en **modo producción**.
 5. Copiá el **Access Token** que empieza con `APP_USR-...` (no la Public Key).
 6. En **Webhooks** de esa misma aplicación:
-   - URL de producción: la URL `/exec` del Web App (paso 7.2).
+   - URL de producción: la URL `/exec` del Web App (paso 5.2).
    - Evento: **Order (Mercado Pago)** y, si está disponible, **Pagos (legacy)**
      como respaldo.
    - Copiá la **clave secreta** del webhook.
@@ -141,15 +62,14 @@ Para volver a habilitarla, usá **Reactivar** o activala de nuevo con días.
 > creación de la order puede devolver `403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES`.
 > En ese caso creá la aplicación nueva como **Checkout Pro → Orders**.
 
-### 7.2 Crear el Web App
+### 5.2 Crear el Web App
 
 1. Entrá a [script.google.com](https://script.google.com) con la cuenta dueña
    del proyecto Firebase y creá un proyecto nuevo.
 2. **Configuración del proyecto** → activá **“Mostrar el archivo de manifiesto
    `appsscript.json`”** y reemplazá su contenido por el de
-   `admin/appsscript.json`.
-3. Pegá `admin/mercadopago_webhook_appsscript.js` en `Código.gs`.
-   - Podés usar `admin/Copiar_Codigo_Apps_Script.bat` para copiarlo completo.
+   `backend/appsscript.json`.
+3. Pegá `backend/mercadopago_webhook_appsscript.js` en `Código.gs`.
    - Borrá todo el contenido anterior: no debe quedar ninguna función
      `myFunction`.
 4. En **Configuración del proyecto → Propiedades de la secuencia de comandos**,
@@ -163,7 +83,7 @@ Para volver a habilitarla, usá **Reactivar** o activala de nuevo con días.
    | `FIREBASE_PROJECT_ID` | no | `opticheck-934d0` |
    | `MP_PRICE` | no | `29990` |
    | `DIAS_LICENCIA` | no | `365` |
-   | `PUBLIC_URL` | recomendada | la URL `/exec` del paso 7.3 |
+   | `PUBLIC_URL` | recomendada | la URL `/exec` del paso 5.3 |
    | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | no | alertas por Telegram |
 
 5. **Implementar → Administrar implementaciones**:
@@ -180,7 +100,7 @@ Para volver a habilitarla, usá **Reactivar** o activala de nuevo con días.
 6. Copiá la URL que termina en `/exec` y guardala en la propiedad
    `PUBLIC_URL`.
 
-### 7.3 Conectar la app
+### 5.3 Conectar la app
 
 En `firebase_config.py`, poné la URL del Web App:
 
@@ -212,7 +132,7 @@ Al estar configurada, `PAGO_AUTOMATICO` se activa solo:
 - si el pago no se puede asociar a una cuenta, te llega una alerta para
   revisarlo a mano.
 
-Sin `URL_CHECKOUT`, la app sigue con el link fijo y la activación manual.
+Sin `URL_CHECKOUT`, la app usa el enlace opcional `OPTICHEK_LINK_PAGO` y la activación manual.
 
 > **Si Mercado Pago dice “La prueba de esta URL falló”.** No es un error de tu
 > código: los Web Apps de Google Apps Script responden con un redirect `302`
@@ -222,7 +142,7 @@ Sin `URL_CHECKOUT`, la app sigue con el link fijo y la activación manual.
 > notificación** para ver si llega; si no llega, la activación automática sigue
 > funcionando por la verificación.
 
-### 7.4 Comprobar qué versión está desplegada
+### 5.4 Comprobar qué versión está desplegada
 
 Abrí la URL `/exec` en el navegador. Tiene que devolver:
 
@@ -250,7 +170,7 @@ La versión 2.3 corrige tres cosas:
   Web App también consulta la orden del último pago acreditado. Así detecta el
   pago aunque el cliente haya abierto el checkout otra vez sin pagar.
 
-### 7.5 Probar sin pagar el precio final
+### 5.5 Probar sin pagar el precio final
 
 1. Poné `MP_PRICE = 100` en Apps Script (temporalmente).
 2. Creá y pagá **dos órdenes distintas** de la misma cuenta con menos de 15
@@ -271,30 +191,28 @@ prueba** (`TEST-...`) y una [tarjeta de prueba](https://www.mercadopago.com.ar/d
 | Nombre | `APRO` |
 | DNI | `12345678` |
 
-Al terminar, volvé a poner el token de producción y restaurá el `vence` anterior
-desde la ventana de administración.
+Al terminar, volvé a poner el token de producción y restaurá el `vence` anterior.
 
-## 8. Estructura en Firestore
+## 6. Estructura en Firestore
 
 | Colección | Contenido |
 |---|---|
 | `tecnicos/{uid}` | Perfil y `vence` de la licencia |
 | `sessions/{uid}` | Control de sesión única |
-| `suscripciones/{id}` | Historial de activaciones (Apps Script o admin) |
+| `suscripciones/{id}` | Historial de activaciones (Apps Script o activación manual) |
 | `pagos/{marca}` | Registro e idempotencia de pagos (`orden_*` o `pago_*`) |
 
-## 9. Seguridad
+## 7. Seguridad
 
 - La API key de Firebase en `firebase_config.py` es pública por diseño; lo que
   protege los datos son las reglas de Firestore.
 - El token de Mercado Pago y el secreto del webhook viven solo en Apps Script,
   nunca en el `.exe`.
 - El cliente no puede escribir `vence`, `estado`, pagos ni sesiones ajenas.
-- La service account y el token de Firebase CLI son solo para el creador.
-- Nunca incluyas `admin/service-account.json`, `config.json` ni `servicios\` en
-  el repositorio o en el `.exe`.
+- Las credenciales privadas (service account, tokens) son solo para el creador.
+- Nunca incluyas `config.json` ni `servicios\` en el repositorio o en el `.exe`.
 
-## 10. Problemas frecuentes
+## 8. Problemas frecuentes
 
 | Síntoma | Causa probable | Solución |
 |---|---|---|
@@ -303,5 +221,4 @@ desde la ventana de administración.
 | Llega “monto menor” con una orden vieja | Una versión anterior evalúa el monto antes de ver que ya estaba acreditada | Desplegar la 2.3 |
 | Dos renovaciones seguidas: la segunda no acredita | Una versión anterior bloquea cualquier segunda acreditación en 15 minutos | Desplegar la 2.3 |
 | La app no detecta el pago | El diálogo de licencia está cerrado o no hay red | Abrir **Modo técnico**, dejar el diálogo abierto y esperar el polling |
-| La app muestra “cuenta inactiva” | `estado` vale `inactivo`/`suspendido`/`baja` | Reactivar desde la ventana de administración |
-| Error 403 al conectar la ventana | La cuenta no es del proyecto o la service account no tiene permisos | Usar la cuenta dueña o `firebase login` |
+| La app muestra “cuenta inactiva” | `estado` vale `inactivo`/`suspendido`/`baja` | El creador debe reactivarla |

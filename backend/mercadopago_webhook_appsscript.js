@@ -21,7 +21,7 @@
  * Instalacion (detallada en docs/FIREBASE.md):
  *   1. script.google.com -> Nuevo proyecto.
  *   2. Configuracion del proyecto -> "Mostrar appsscript.json" y pegar el
- *      manifiesto de admin/appsscript.json.
+ *      manifiesto de backend/appsscript.json.
  *   3. Pegar este archivo como Codigo.gs.
  *   4. Configuracion del proyecto -> Propiedades de la secuencia de comandos:
  *        MP_ACCESS_TOKEN    (obligatorio)

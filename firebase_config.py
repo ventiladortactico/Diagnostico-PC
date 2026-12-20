@@ -2,7 +2,7 @@
 
 Estos valores NO son secretos: la API key web de Firebase esta disenada para
 ir en el cliente. Lo que nunca debe llegar al .exe es una service account
-(eso vive solo en las herramientas de administracion).
+(eso queda solo del lado del creador).
 
 Podes sobreescribir los valores sin recompilar con estas variables de entorno:
 
@@ -15,14 +15,14 @@ import os
 API_KEY = os.environ.get("OPTICHEK_FIREBASE_API_KEY", "AIzaSyB74FF6zOT-vRLJowTqkylrBn4SFpf-hwY")
 PROJECT_ID = os.environ.get("OPTICHEK_FIREBASE_PROJECT_ID", "opticheck-934d0")
 
-LINK_PAGO = os.environ.get("OPTICHEK_LINK_PAGO", "https://mpago.li/2w4jF47")
+LINK_PAGO = os.environ.get("OPTICHEK_LINK_PAGO", "").strip()
 PRECIO_TEXTO = os.environ.get("OPTICHEK_PRECIO_TEXTO", "$29.990")
 CONTACTO_EMAIL = os.environ.get("OPTICHEK_CONTACTO_EMAIL", "joaquinsalgueiro15@gmail.com")
 
 # --- Activacion automatica ------------------------------------------------
 # URL del Web App de Google Apps Script que crea el checkout de Mercado Pago
 # y verifica los pagos (ver docs/FIREBASE.md). Si esta vacia, la app usa el
-# LINK_PAGO fijo y la activacion queda a cargo del creador.
+# LINK_PAGO opcional (OPTICHEK_LINK_PAGO) y la activacion queda a cargo del creador.
 #
 # Cuando esta configurada:
 #   - cada cuenta paga con su propia orden (el pago queda asociado a su UID);

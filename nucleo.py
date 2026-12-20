@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.38"
+VERSION = "3.39"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -726,14 +726,17 @@ def _crear_checkout():
     """Crea una orden de pago y devuelve (url, precio).
 
     Si URL_CHECKOUT esta configurada, el Web App de Apps Script crea una orden
-    por cuenta (asi el pago queda asociado al UID). Si no, usa el link fijo de
-    Mercado Pago y el creador activa la licencia a mano.
+    por cuenta (asi el pago queda asociado al UID). Si no, usa el link opcional
+    configurado en LINK_PAGO y el creador activa la licencia a mano.
     """
     destino = str(getattr(firebase_config, "URL_CHECKOUT", "") or "").strip()
     if destino:
         est = _estado_cuenta()
         if not est["tecnico_id"]:
-            return firebase_config.LINK_PAGO, None
+            link = str(getattr(firebase_config, "LINK_PAGO", "") or "").strip()
+            if link:
+                return link, None
+            raise ValueError("Inicia sesion con tu cuenta para preparar el pago.")
         try:
             resp = requests.post(
                 destino,
@@ -762,7 +765,10 @@ def _crear_checkout():
             return url, precio
         detalle = str(datos.get("error") or "").strip()
         raise ValueError(detalle or "No se pudo preparar el pago.")
-    return firebase_config.LINK_PAGO, None
+    link = str(getattr(firebase_config, "LINK_PAGO", "") or "").strip()
+    if link:
+        return link, None
+    raise ValueError("El pago no esta configurado. Contacta al creador.")
 
 
 def url_pago():

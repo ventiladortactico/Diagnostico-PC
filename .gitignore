@@ -6,7 +6,7 @@ servicios/
 /config.json
 *.log
 
-# Firebase / administracion
+# Firebase / credenciales privadas
 *service-account*.json
 *adminsdk*.json
 firebase-debug.log

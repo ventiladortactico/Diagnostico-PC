@@ -17,7 +17,6 @@ Herramienta portable para técnicos de reparación de PC: escanea el estado comp
 La versión gratuita genera todos los informes. Si sos **técnico de reparación**, activá el **modo técnico** (botón *Modo técnico*) y tus PDFs pasan a llevar el **logo, el nombre del técnico del servicio y el WhatsApp en el encabezado de la primera página** (el pie ya no repite la línea de "Generado por OptiChek"). El logo puede ser **PNG, JPG/JPEG, BMP, WebP, GIF, ICO o SVG**. Se recomienda PNG con fondo transparente, horizontal y de 600 a 1200 px de ancho.
 
 - Licencia de técnico (un solo pago): **$29.990**
-- Pagás acá: [https://mpago.li/2w4jF47](https://mpago.li/2w4jF47)
 - Podés pagar **en la computadora** o **escaneando un QR con el celular** desde la app de Mercado Pago.
 - Con la **activación automática** configurada, la cuenta se habilita sola cuando Mercado Pago confirma el pago (ver [`docs/FIREBASE.md`](docs/FIREBASE.md)). Sin ella, enviá tu email de cuenta al creador desde la app y presioná **“Ya pagué, verificar”**.
 
@@ -63,40 +62,9 @@ Si DISM falla con `0x800f0915` ("No se encontró el contenido de reparación"), 
 
 ## Cómo ejecutarlo
 
-### Opción 1: ejecutable (recomendada)
-
-La primera vez hay que compilarlo:
-
-1. Doble clic en **`compilar.bat`**.
-2. Esperá a que termine (instala dependencias y arma el `.exe`).
-3. Abrí **`dist\OptiChek.exe`** con doble clic.
+Abrí **`OptiChek.exe`** (o `dist\OptiChek.exe`) con doble clic.
 
 Ese `.exe` es portable: podés copiarlo a un pendrive y ejecutarlo sin instalar Python. Windows va a pedir permisos de administrador (es normal: los necesita para leer S.M.A.R.T. y temperaturas).
-
-### Opción 2: desde el código
-
-Con Python 3.12+ instalado:
-
-1. Doble clic en **`Iniciar.bat`**, o
-2. Abrí una terminal en la carpeta y ejecutá:
-
-```bat
-pip install -r requirements.txt
-python diagnostico.py
-```
-
-La primera vez, si faltan dependencias, `Iniciar.bat` muestra el error. También podés instalarlas a mano con el comando de arriba.
-
-## Compilar desde fuente
-
-```bat
-git clone https://github.com/ventiladortactico/Diagnostico-PC.git
-cd Diagnostico-PC
-pip install -r requirements.txt
-compilar.bat
-```
-
-El ejecutable queda en `dist\OptiChek.exe`. Requiere Python 3.12+.
 
 ## Estructura
 
@@ -105,47 +73,22 @@ El ejecutable queda en `dist\OptiChek.exe`. Requiere Python 3.12+.
 | `nucleo.py` | Motor: escaneo (WMI/psutil), diagnóstico, historial, informes HTML/PDF, cuentas y licencias |
 | `diagnostico.py` | Interfaz gráfica (CustomTkinter) |
 | `firebase_config.py` | Configuración pública de Firebase (API key web, proyecto, región) |
-| `admin/admin_gui.py` | Ventana de administración: técnicos, licencias, pagos, sesiones y Firestore (solo creador) |
-| `admin/admin_api.py` | Backend de la ventana de administración (Firestore + Firebase Auth) |
-| `admin/mercadopago_webhook_appsscript.js` | Web App de Apps Script: checkout y verificación de pagos |
-| `admin/appsscript.json` | Manifiesto del Web App de Apps Script |
+| `backend/mercadopago_webhook_appsscript.js` | Web App de Apps Script: checkout y verificación de pagos |
+| `backend/appsscript.json` | Manifiesto del Web App de Apps Script |
 | `firestore.rules` | Reglas de seguridad de Firestore |
-| `admin/activar_licencia.py` | Activa o renueva una licencia a mano (modo manual) |
-| `admin/Hacer_Tecnico.bat` | Activa una licencia de prueba con la service account |
-| `admin/Hacer_Tecnico_Sin_Service_Account.bat` | Activa una licencia de prueba usando Firebase CLI |
-| `admin/herramientas/` | Scripts auxiliares (activar técnicos y obtener token de Firebase CLI) |
-| `admin/requirements-admin.txt` | Dependencias solo para administrar licencias |
-| `docs/FIREBASE.md` | Guía de configuración y administración de Firebase |
+| `docs/FIREBASE.md` | Guía de configuración de Firebase |
 | `compilar.bat` | Compila el ejecutable con PyInstaller |
-| `Iniciar.bat` | Abre la app desde el código (sin compilar) |
+| `requirements.txt` | Dependencias para compilar el ejecutable |
 
-Las carpetas `admin/` y `docs/` son de uso interno y documentación. Lo que se entrega al cliente es **solo `dist\OptiChek.exe`**.
-
-`config.json` y `servicios\` se crean localmente en la carpeta del ejecutable. `config.json` guarda la sesión del técnico (incluye tokens de Firebase), su perfil y el último servicio abierto; `servicios\` guarda los escaneos y PDFs de cada cliente. **Nunca distribuyas tu `config.json` ni tu carpeta `servicios\`**: son datos de tu equipo y de tus clientes. La app los vuelve a crear sola en una instalación nueva.
-
-Los umbrales del diagnóstico (batería mínima, % de RAM aceptable, etc.) son constantes al inicio de `nucleo.py`, fáciles de ajustar.
+Lo que se entrega al cliente es **solo `dist\OptiChek.exe`**.
 
 ## Backend (Firebase)
 
 Las cuentas y licencias usan Firebase Auth y Firestore. La guía de puesta en marcha está en [`docs/FIREBASE.md`](docs/FIREBASE.md).
 
-La app no usa Cloud Functions ni plan Blaze. Hay dos formas de activar la licencia:
+La app no usa Cloud Functions ni plan Blaze. La activación automática se hace con el Web App de Apps Script descrito en [`docs/FIREBASE.md`](docs/FIREBASE.md): se configura la URL en `URL_CHECKOUT` y la cuenta se activa sola cuando se acredita el pago.
 
-- **Automática y gratis (recomendada):** publicá el Web App de Apps Script de [`docs/FIREBASE.md`](docs/FIREBASE.md), poné su URL en `URL_CHECKOUT` y la cuenta se activa sola al acreditarse el pago.
-- **Manual:** el cliente paga, te envía su email y lo activás con `admin/activar_licencia.py` o desde la ventana de administración.
-
-Para pruebas internas, el creador puede activar licencias gratis a cualquier cuenta con `admin/Hacer_Tecnico.bat` o `admin/Hacer_Tecnico_Sin_Service_Account.bat`. El procedimiento está en [`docs/FIREBASE.md`](docs/FIREBASE.md).
-
-## Administración
-
-La ventana de administración permite ver, agregar, editar y eliminar técnicos, licencias, pagos, sesiones y cualquier colección de Firestore sin abrir la consola:
-
-```bat
-firebase login
-python admin/admin_gui.py
-```
-
-También acepta una service account con `FIREBASE_SERVICE_ACCOUNT` o eligiendo el JSON desde la ventana. **No se incluye en `OptiChek.exe`** y la service account nunca debe distribuirse.
+Si la activación automática no está configurada, el cliente paga, envía su email al creador y la licencia se activa manualmente.
 
 ## Privacidad
 
