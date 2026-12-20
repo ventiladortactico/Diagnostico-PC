@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.36"
+VERSION = "3.37"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -722,8 +722,8 @@ def guardar_tecnico(logo="", whatsapp=""):
     _guardar_cuenta({"last_net": time.time(), "logo": logo, "whatsapp": whatsapp})
 
 
-def url_pago():
-    """Devuelve la URL de pago.
+def _crear_checkout():
+    """Crea una orden de pago y devuelve (url, precio).
 
     Si URL_CHECKOUT esta configurada, el Web App de Apps Script crea una orden
     por cuenta (asi el pago queda asociado al UID). Si no, usa el link fijo de
@@ -733,7 +733,7 @@ def url_pago():
     if destino:
         est = _estado_cuenta()
         if not est["tecnico_id"]:
-            return firebase_config.LINK_PAGO
+            return firebase_config.LINK_PAGO, None
         try:
             resp = requests.post(
                 destino,
@@ -755,10 +755,25 @@ def url_pago():
             datos = {}
         url = str(datos.get("init_point") or "").strip()
         if url:
-            return url
+            try:
+                precio = float(datos.get("precio")) if datos.get("precio") is not None else None
+            except (TypeError, ValueError):
+                precio = None
+            return url, precio
         detalle = str(datos.get("error") or "").strip()
         raise ValueError(detalle or "No se pudo preparar el pago.")
-    return firebase_config.LINK_PAGO
+    return firebase_config.LINK_PAGO, None
+
+
+def url_pago():
+    """Devuelve la URL del checkout para pagar en esta computadora."""
+    url, _ = _crear_checkout()
+    return url
+
+
+def url_pago_qr():
+    """Devuelve (url, precio) para mostrar el pago como codigo QR."""
+    return _crear_checkout()
 
 
 def verificar_pago_webapp(uid):

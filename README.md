@@ -18,6 +18,7 @@ La versión gratuita genera todos los informes. Si sos **técnico de reparación
 
 - Licencia de técnico (un solo pago): **$29.990**
 - Pagás acá: [https://mpago.li/2w4jF47](https://mpago.li/2w4jF47)
+- Podés pagar **en la computadora** o **escaneando un QR con el celular** desde la app de Mercado Pago.
 - Con la **activación automática** configurada, la cuenta se habilita sola cuando Mercado Pago confirma el pago (ver [`docs/FIREBASE.md`](docs/FIREBASE.md)). Sin ella, enviá tu email de cuenta al creador desde la app y presioná **“Ya pagué, verificar”**.
 
 ## Qué hace
@@ -30,6 +31,7 @@ La versión gratuita genera todos los informes. Si sos **técnico de reparación
 - **Historial por servicio**: cada cliente es un servicio (`SRV-FECHA-NNN`) con su propio historial numerado de escaneos. Podés nombrar cada escaneo (ej: "Limpieza inicial") o dejar el número automático.
 - **Comparación antes/después**: elegís dos escaneos cualquiera del servicio y genera un PDF de diferencias que distingue *qué cambió* de *qué significa* (mejoró/empeoró), incluyendo evolución del diagnóstico (hallazgos resueltos, nuevos y persistentes). La comparación queda guardada en el historial del servicio y se puede volver a abrir o regenerar.
 - **Pago automático**: si configurás el webhook gratuito de Apps Script, Mercado Pago acredita la licencia y la app habilita el modo técnico sola, sin enviar emails ni esperar confirmación.
+- **Pago con QR**: desde el diálogo de licencia podés mostrar un QR para escanear con la app de Mercado Pago del celular, sin tener que iniciar sesión en la computadora.
 - **Escaneos locales**: los datos de los escaneos, servicios y PDFs nunca salen de la PC. Se guardan en una carpeta `servicios\` junto al ejecutable. Solo la cuenta del técnico y su licencia se validan contra el servidor (Firebase).
 - **Reparación asistida** (modo técnico): SFC, DISM y reset de red con progreso y resultado. DISM puede usar un **ISO de Windows** como origen si falla con el error `0x800f0915` (Windows no encuentra los archivos de reparación).
 

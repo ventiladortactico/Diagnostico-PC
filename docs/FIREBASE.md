@@ -198,6 +198,9 @@ Al estar configurada, `PAGO_AUTOMATICO` se activa solo:
 
 - cada cuenta paga con una orden propia (el pago queda ligado a su UID);
 - el Web App guarda `ultima_orden` en `tecnicos/{uid}` al crear el checkout;
+- el mismo checkout se puede abrir en el navegador de la PC o mostrarse como
+  **QR** para escanear con la app de Mercado Pago del celular (sin iniciar
+  sesión en la computadora); es la misma orden y la misma verificación;
 - cuando la app consulta (botón **Verificar ahora** o el polling cada 8 s), el
   Web App pregunta a Mercado Pago por esa orden y acredita `vence` y
   `estado: activa` si el pago está acreditado;

@@ -217,7 +217,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         self.resizable(False, False)
         self.transient(master)
         self.configure(fg_color=FONDO)
-        centrar_dialogo(self, master, 520, 540)
+        centrar_dialogo(self, master, 560, 620)
         self.grab_set()
 
         ctk.CTkLabel(self, text="MODO TECNICO", font=("Segoe UI", 18, "bold"), text_color=ACENTO).pack(pady=(22, 2))
@@ -309,6 +309,8 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         )
         ctk.CTkButton(self.cuerpo, text="Renovar suscripcion (pagar)", height=28, fg_color="transparent",
                        text_color=ACENTO, border_width=1, border_color=BORDE, command=self._pagar).pack(fill="x", pady=(0, 4))
+        ctk.CTkButton(self.cuerpo, text="Renovar escaneando un QR (celular)", height=28, fg_color="transparent",
+                       text_color=VERDE, border_width=1, border_color=BORDE, command=self._pagar_qr).pack(fill="x", pady=(0, 4))
         ctk.CTkButton(self.cuerpo, text="Ya pague, verificar", height=28, fg_color="transparent",
                        text_color=VERDE, border_width=1, border_color=BORDE, command=self._verificar_pago).pack(fill="x", pady=(0, 6))
 
@@ -405,6 +407,11 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             font=("Segoe UI", 14, "bold"), fg_color=ACENTO,
             command=self._pagar,
         ).pack(fill="x", pady=(2, 6))
+        ctk.CTkButton(
+            self.cuerpo, text="Pagar escaneando un QR (celular)", height=32,
+            fg_color="transparent", border_width=1, border_color=VERDE,
+            text_color=VERDE, command=self._pagar_qr,
+        ).pack(fill="x", pady=(0, 6))
         if auto:
             ctk.CTkLabel(
                 self.cuerpo,
@@ -547,6 +554,117 @@ class DialogoModoTecnico(ctk.CTkToplevel):
                 ),
                 text_color=VERDE,
             )
+
+    def _pagar_qr(self):
+        self.lbl_error.configure(text="Preparando el QR de pago...", text_color=TEXTO2)
+        self.update_idletasks()
+        try:
+            url, precio = nucleo.url_pago_qr()
+        except Exception as e:
+            self.lbl_error.configure(text=str(e), text_color=ROJO)
+            return
+
+        try:
+            import qrcode
+
+            imagen = qrcode.make(url, box_size=6, border=2)
+            foto = ctk.CTkImage(light_image=imagen, dark_image=imagen, size=imagen.size)
+        except Exception:
+            webbrowser.open(url)
+            self.lbl_error.configure(
+                text=(
+                    "No se pudo dibujar el QR (falta la libreria). Se abrio el "
+                    "pago en el navegador. Instala con: pip install qrcode[pil]"
+                ),
+                text_color=ROJO,
+            )
+            return
+
+        # Se guarda el vencimiento anterior para detectar una renovacion.
+        self._vence_antes = nucleo._estado_cuenta().get("vence")
+        auto = nucleo.pago_automatico()
+
+        dlg = ctk.CTkToplevel(self)
+        dlg.title("Pagar con QR")
+        dlg.configure(fg_color=FONDO)
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+        centrar_dialogo(dlg, self, 420, 620)
+
+        ctk.CTkLabel(
+            dlg, text="Paga escaneando el QR",
+            font=("Segoe UI", 17, "bold"), text_color=TEXTO,
+        ).pack(pady=(18, 2))
+        ctk.CTkLabel(
+            dlg,
+            text="Escanea este codigo con la camara del celular\no desde la app de Mercado Pago.",
+            font=("Segoe UI", 12), text_color=GRIS, justify="center",
+        ).pack()
+
+        lbl_qr = ctk.CTkLabel(dlg, image=foto, text="")
+        lbl_qr._imagen = foto
+        lbl_qr.pack(pady=12)
+
+        monto = ""
+        try:
+            if precio is not None and float(precio) > 0:
+                monto = "$" + f"{float(precio):,.0f}".replace(",", ".")
+        except (TypeError, ValueError):
+            monto = ""
+        ctk.CTkLabel(
+            dlg,
+            text=(f"Licencia anual: {monto}" if monto else f"Licencia anual: {firebase_config.PRECIO_TEXTO}"),
+            font=("Segoe UI", 14, "bold"), text_color=ACENTO,
+        ).pack()
+
+        if auto:
+            nota = "Cuando el pago se acredite, la app se activa sola."
+        else:
+            nota = (
+                "Despues de pagar, envia tu email a "
+                f"{firebase_config.CONTACTO_EMAIL} y presiona 'Ya pague, verificar'."
+            )
+        ctk.CTkLabel(
+            dlg, text=nota, font=("Segoe UI", 11), text_color=TEXTO3,
+            wraplength=340, justify="center",
+        ).pack(pady=(4, 2))
+
+        ctk.CTkButton(
+            dlg, text="Ya pague, verificar", height=36,
+            font=("Segoe UI", 13, "bold"), fg_color=VERDE, hover_color="#16a34a",
+            command=lambda: (dlg.destroy(), self._verificar_pago()),
+        ).pack(fill="x", padx=40, pady=(12, 4))
+
+        def copiar_link():
+            dlg.clipboard_clear()
+            dlg.clipboard_append(url)
+            dlg.update()
+            self.lbl_error.configure(
+                text="Link copiado. Podes pasarlo al celular por WhatsApp.",
+                text_color=VERDE,
+            )
+
+        fila_botones = ctk.CTkFrame(dlg, fg_color="transparent")
+        fila_botones.pack(fill="x", padx=40, pady=(0, 4))
+        ctk.CTkButton(
+            fila_botones, text="Copiar link", height=30,
+            fg_color="transparent", border_width=1, border_color=BORDE,
+            text_color=TEXTO, command=copiar_link,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 4))
+        ctk.CTkButton(
+            fila_botones, text="Abrir en esta PC", height=30,
+            fg_color="transparent", border_width=1, border_color=BORDE,
+            text_color=TEXTO, command=lambda: webbrowser.open(url),
+        ).pack(side="left", expand=True, fill="x", padx=(4, 0))
+        ctk.CTkButton(
+            dlg, text="Cerrar", height=30,
+            fg_color="transparent", text_color=GRIS, command=dlg.destroy,
+        ).pack(fill="x", padx=40, pady=(0, 14))
+
+        self.lbl_error.configure(text="QR listo. Escanealo con la camara del celular.", text_color=VERDE)
+        if auto:
+            self.after(1200, self._iniciar_poll)
 
     def _verificar_pago(self):
         self.lbl_error.configure(text="Verificando el pago...", text_color=TEXTO2)
