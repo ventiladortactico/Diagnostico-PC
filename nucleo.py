@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.40"
+VERSION = "3.41"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -1606,13 +1606,49 @@ def _origen_inicio(ubicacion):
     return "Otro" if u else "Desconocido"
 
 
+def _ubicacion_inicio(valor):
+    limpio = (valor or "").strip()
+    if not limpio:
+        return "Desconocido"
+    if "|" in limpio:
+        partes = []
+        for parte in limpio.split("|"):
+            origen = _ubicacion_inicio(parte)
+            if origen not in partes:
+                partes.append(origen)
+        return " | ".join(partes)
+    return _origen_inicio(limpio)
+
+
 def _inicio_limpio(lista):
+    items = [p for p in (lista or []) if isinstance(p, dict)]
+    hay_estado = any(isinstance(p.get("Habilitado"), bool) for p in items)
+    if hay_estado:
+        vistos = set()
+        limpios = []
+        for p in items:
+            nombre = (p.get("Nombre") or "").strip() or "(sin nombre)"
+            comando = (p.get("Comando") or "").strip()
+            ubicacion = _ubicacion_inicio(p.get("Ubicacion"))
+            hab = p.get("Habilitado")
+            hab = hab if isinstance(hab, bool) else True
+            clave = (nombre.lower(), comando.lower(), ubicacion.lower(), hab)
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            limpios.append({
+                "Nombre": nombre,
+                "Comando": comando,
+                "Ubicacion": ubicacion,
+                "Habilitado": hab,
+            })
+        return sorted(limpios, key=lambda p: (p["Nombre"].lower(), p["Ubicacion"].lower(), p["Comando"].lower()))
     unicos = {}
-    for p in lista or []:
+    for p in items:
         nombre = (p.get("Nombre") or "").strip() or "(sin nombre)"
         if nombre.lower() not in unicos:
             unicos[nombre.lower()] = {"Nombre": nombre, "Comando": (p.get("Comando") or "").strip(), "Origenes": []}
-        origen = _origen_inicio(p.get("Ubicacion"))
+        origen = _ubicacion_inicio(p.get("Ubicacion"))
         if origen not in unicos[nombre.lower()]["Origenes"]:
             unicos[nombre.lower()]["Origenes"].append(origen)
     limpios = [{
@@ -1623,7 +1659,177 @@ def _inicio_limpio(lista):
     return sorted(limpios, key=lambda p: p["Nombre"].lower())
 
 
-def obtener_programas_inicio(c):
+def _inicio_resumen(datos):
+    items = _inicio_limpio((datos or {}).get("Inicio") or [])
+    con_estado = [p for p in items if isinstance(p.get("Habilitado"), bool)]
+    hab = sum(1 for p in con_estado if p["Habilitado"])
+    des = len(con_estado) - hab
+    conocido = (len(con_estado) == len(items))
+    return {
+        "Items": items,
+        "Total": len(items),
+        "Habilitados": hab,
+        "Deshabilitados": des,
+        "Con_Estado": len(con_estado),
+        "Estado_Conocido": conocido,
+    }
+
+
+def _plural(n, singular, plural):
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def _texto_entradas_inicio(resumen):
+    total = resumen.get("Total", 0)
+    if resumen.get("Estado_Conocido"):
+        hab = resumen.get("Habilitados", 0)
+        des = resumen.get("Deshabilitados", 0)
+        return (f"{total} {'entrada' if total == 1 else 'entradas'} de inicio "
+                f"({_plural(hab, 'habilitada', 'habilitadas')}, {_plural(des, 'deshabilitada', 'deshabilitadas')})")
+    return f"{total} {'entrada' if total == 1 else 'entradas'} de inicio (estado de habilitacion no disponible)"
+
+
+def _texto_tareas_terceros(cantidad):
+    return _plural(cantidad, "tarea programada de terceros", "tareas programadas de terceros")
+
+
+def _startup_approved_habilitado(valor):
+    try:
+        if isinstance(valor, (bytes, bytearray)):
+            if not valor:
+                return True
+            primero = valor[0]
+        elif isinstance(valor, int):
+            primero = valor & 0xFF
+        elif isinstance(valor, str):
+            texto = valor.strip()
+            if not texto:
+                return True
+            primero = int(texto[:2], 16) if all(c in "0123456789abcdefABCDEF" for c in texto[:2]) else int(texto, 0) & 0xFF
+        else:
+            return True
+    except Exception:
+        return True
+    if primero in (2, 6):
+        return True
+    if primero in (3, 7):
+        return False
+    return (primero & 1) == 0
+
+
+def _leer_startup_approved(winreg, hive, ruta):
+    res = {}
+    if winreg is None:
+        return res
+    try:
+        clave = winreg.OpenKey(hive, ruta)
+    except OSError:
+        return res
+    try:
+        i = 0
+        while True:
+            try:
+                nombre, valor, _ = winreg.EnumValue(clave, i)
+            except OSError:
+                break
+            i += 1
+            if nombre:
+                res[nombre.lower()] = _startup_approved_habilitado(valor)
+    finally:
+        try:
+            winreg.CloseKey(clave)
+        except Exception:
+            pass
+    return res
+
+
+def _entradas_run(winreg, hive, subclave, origen, aprobados):
+    res = []
+    if winreg is None:
+        return res
+    try:
+        clave = winreg.OpenKey(hive, subclave)
+    except OSError:
+        return res
+    try:
+        i = 0
+        while True:
+            try:
+                nombre, valor, _ = winreg.EnumValue(clave, i)
+            except OSError:
+                break
+            i += 1
+            nombre = (nombre or "").strip()
+            if not nombre or not isinstance(valor, str) or not valor.strip():
+                continue
+            res.append({
+                "Nombre": nombre,
+                "Comando": valor.strip(),
+                "Ubicacion": origen,
+                "Habilitado": bool(aprobados.get(nombre.lower(), True)),
+            })
+    finally:
+        try:
+            winreg.CloseKey(clave)
+        except Exception:
+            pass
+    return res
+
+
+def _entradas_carpeta_inicio(carpeta, origen, aprobados):
+    res = []
+    if not carpeta or not os.path.isdir(carpeta):
+        return res
+    try:
+        archivos = sorted(os.listdir(carpeta))
+    except OSError:
+        return res
+    for archivo in archivos:
+        if archivo.lower() == "desktop.ini":
+            continue
+        ruta = os.path.join(carpeta, archivo)
+        if not os.path.isfile(ruta):
+            continue
+        nombre = os.path.splitext(archivo)[0] or archivo
+        clave_archivo = archivo.lower()
+        clave_nombre = nombre.lower()
+        if clave_archivo in aprobados:
+            habilitado = aprobados[clave_archivo]
+        elif clave_nombre in aprobados:
+            habilitado = aprobados[clave_nombre]
+        else:
+            habilitado = True
+        res.append({
+            "Nombre": nombre,
+            "Comando": ruta,
+            "Ubicacion": origen,
+            "Habilitado": bool(habilitado),
+        })
+    return res
+
+
+def obtener_programas_inicio(c=None):
+    try:
+        import winreg
+    except ImportError:
+        winreg = None
+    if winreg is not None:
+        hkcu = winreg.HKEY_CURRENT_USER
+        hklm = winreg.HKEY_LOCAL_MACHINE
+        aprob_hkcu_run = _leer_startup_approved(winreg, hkcu, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+        aprob_hkcu_inicio = _leer_startup_approved(winreg, hkcu, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder")
+        aprob_hklm_run = _leer_startup_approved(winreg, hklm, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+        aprob_hklm_run32 = _leer_startup_approved(winreg, hklm, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32")
+        aprob_hklm_inicio = _leer_startup_approved(winreg, hklm, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder")
+        entradas = []
+        entradas += _entradas_run(winreg, hkcu, r"Software\Microsoft\Windows\CurrentVersion\Run", "Registro (usuario)", aprob_hkcu_run)
+        entradas += _entradas_run(winreg, hklm, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "Registro (global)", aprob_hklm_run)
+        entradas += _entradas_run(winreg, hklm, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "Registro (global)", aprob_hklm_run32)
+        usuario_inicio = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup")
+        comun_inicio = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), r"Microsoft\Windows\Start Menu\Programs\Startup")
+        entradas += _entradas_carpeta_inicio(usuario_inicio, "Inicio (usuario)", aprob_hkcu_inicio)
+        entradas += _entradas_carpeta_inicio(comun_inicio, "Inicio (global)", aprob_hklm_inicio)
+        return _inicio_limpio(entradas)
     progs = []
     try:
         for item in c.Win32_StartupCommand():
@@ -2702,14 +2908,27 @@ def diagnosticar(datos):
     else:
         add("ok", "Memoria", f"Uso de memoria dentro de lo normal ({fmt(ram_pct, 0)}%)", f"Total instalado: {ram.get('Total_GB', '-')} GB.")
 
-    inicio = datos.get("Inicio", [])
-    n_inicio = len(inicio)
-    if n_inicio >= UMBRAL_INICIO_PROBLEMA:
-        add("problema", "Arranque", f"{n_inicio} programas se inician con Windows", "Exceso de programas al inicio: alarga el arranque y consume recursos. Depurar prioritariamente.")
-    elif n_inicio >= UMBRAL_INICIO_ATENCION:
-        add("atencion", "Arranque", f"{n_inicio} programas se inician con Windows", "Conviene deshabilitar los que no sean imprescindibles.")
+    resumen_inicio = _inicio_resumen(datos)
+    n_inicio = resumen_inicio["Total"]
+    tareas_ter = datos.get("Tareas_Terceros") or []
+    txt_tareas = _texto_tareas_terceros(len(tareas_ter))
+    titulo_inicio = f"{_texto_entradas_inicio(resumen_inicio)} + {txt_tareas}"
+    if resumen_inicio["Estado_Conocido"]:
+        hab_inicio = resumen_inicio["Habilitados"]
+        if n_inicio == 0:
+            add("ok", "Arranque", titulo_inicio, "No se detectaron entradas de inicio configuradas en Windows.")
+        elif hab_inicio >= UMBRAL_INICIO_PROBLEMA:
+            add("problema", "Arranque", titulo_inicio,
+                f"{hab_inicio} programas habilitados se inician con Windows: exceso de programas al inicio, alarga el arranque y consume recursos. Conviene deshabilitar los que no sean imprescindibles y revisar las tareas programadas de terceros activas.")
+        elif hab_inicio >= UMBRAL_INICIO_ATENCION:
+            add("atencion", "Arranque", titulo_inicio,
+                f"Programas habilitados al inicio: {hab_inicio} de {n_inicio} entradas. Conviene deshabilitar los que no sean imprescindibles y revisar las tareas programadas de terceros activas.")
+        else:
+            add("ok", "Arranque", titulo_inicio,
+                f"Programas habilitados al inicio: {hab_inicio} de {n_inicio} entradas. El resto esta deshabilitado; las tareas programadas de terceros se ejecutan aparte de la pestana de inicio.")
     else:
-        add("ok", "Arranque", f"Inicio ordenado ({n_inicio} programas)", "Cantidad razonable de programas al arranque.")
+        add("info", "Arranque", titulo_inicio,
+            "El escaneo no registro cuantas entradas de inicio estan habilitadas o deshabilitadas. Volve a escanear con la version actual para ver el detalle separado.")
 
     bat = datos.get("Bateria")
     if bat:
@@ -2778,13 +2997,10 @@ def diagnosticar(datos):
     tareas_ter = datos.get("Tareas_Terceros") or []
     if len(serv_ter) >= 3:
         add("atencion", "Sistema", f"{len(serv_ter)} servicios de terceros activos",
-            "Varios servicios externos se inician automaticamente con Windows; conviene revisarlos para acelerar el arranque.")
+            "Servicios externos (no Microsoft/Windows) con inicio automatico y en ejecucion; conviene revisar si todos son necesarios.")
     elif len(serv_ter) >= 1:
         add("info", "Sistema", f"{len(serv_ter)} servicio(s) de terceros activo(s)",
-            "Se detectaron servicios externos iniciados con el sistema; verificar que todos sean necesarios.")
-    if len(tareas_ter) >= 5:
-        add("info", "Sistema", f"{len(tareas_ter)} tareas programadas de terceros",
-            "Hay varias tareas programadas externas; conviene revisar que no sean innecesarias.")
+            "Se detectaron servicios externos en ejecucion con inicio automatico; verificar que todos sean necesarios.")
 
     hallazgos.sort(key=lambda x: SEV_ORDEN.get(x["severidad"], 9))
     return hallazgos
@@ -3169,9 +3385,37 @@ def _html_seccion_seguridad(datos):
     return "".join(filas)
 
 
+def _texto_estado_inicio(valor):
+    if valor is True:
+        return "Habilitado"
+    if valor is False:
+        return "Deshabilitado"
+    return "Sin dato"
+
+
+def _pill_estado_inicio_html(valor):
+    if valor is True:
+        return pill("pill-ok", "HABILITADO")
+    if valor is False:
+        return pill("pill-neutro", "DESHABILITADO")
+    return "<span class='neutro'>Sin dato</span>"
+
+
+def _texto_inicio_metrica(resumen):
+    total = resumen.get("Total", 0)
+    if not resumen.get("Estado_Conocido"):
+        return f"{total} (estado no disponible)"
+    if not total:
+        return "0"
+    hab = resumen.get("Habilitados", 0)
+    des = resumen.get("Deshabilitados", 0)
+    return f"{hab} habilitado{'s' if hab != 1 else ''} de {total} {'entrada' if total == 1 else 'entradas'} ({des} deshabilitada{'s' if des != 1 else ''})"
+
+
 def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
     datos = dict(datos)
     datos["Inicio"] = _inicio_limpio(datos.get("Inicio") or [])
+    resumen_inicio = _inicio_resumen(datos)
     sis = datos["Sistema"]
     equipo = sis.get("Equipo", "Equipo")
     tecnico = (servicio or {}).get("Tecnico") or None
@@ -3204,7 +3448,8 @@ def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
         fila_valor("Uso de memoria RAM", f"{fmt(datos['RAM']['En_Uso_Pct'], 0)} %")
         + fila_valor("Memoria virtual (swap) en uso", f"{fmt(datos['RAM']['Swap_En_Uso_Pct'], 0)} %")
         + fila_valor("Carga de CPU", f"{fmt(datos['CPU']['Carga_Pct'], 0)} %")
-        + fila_valor("Programas al inicio", str(len(datos["Inicio"])))
+        + fila_valor("Programas al inicio", _texto_inicio_metrica(resumen_inicio))
+        + fila_valor("Tareas programadas de terceros", str(len(datos.get("Tareas_Terceros") or [])))
         + fila_valor("Tiempo de encendido (uptime)", f"{fmt(datos['Uptime_Horas'], 1)} h")
         + fila_valor("Temperatura maxima", celda_temp)
         + fila_valor("Espacio libre en C:", f"{fmt(libre_en('C:', datos['Particiones']), 1)} GB")
@@ -3242,13 +3487,13 @@ def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
 
     if datos["Inicio"]:
         filas_ini = "".join(
-            f"<tr><td>{esc(p['Nombre'])}</td><td>{esc(p['Comando'])}</td><td>{esc(p['Ubicacion'])}</td></tr>"
+            f"<tr><td>{esc(p['Nombre'])}</td><td>{_pill_estado_inicio_html(p.get('Habilitado'))}</td><td>{esc(p['Comando'])}</td><td>{esc(p['Ubicacion'])}</td></tr>"
             for p in datos["Inicio"]
         )
-        tabla_inicio = ("<table class='tabla-lista'><thead><tr><th style='width:26%'>Programa</th><th>Comando</th><th style='width:28%'>Origen</th></tr></thead>"
+        tabla_inicio = ("<table class='tabla-lista'><thead><tr><th style='width:22%'>Programa</th><th style='width:15%'>Estado</th><th>Comando</th><th style='width:22%'>Origen</th></tr></thead>"
                         f"<tbody>{filas_ini}</tbody></table>")
     else:
-        tabla_inicio = "<p class='sin-cambios'>No se detectaron programas al inicio.</p>"
+        tabla_inicio = "<p class='sin-cambios'>No se detectaron entradas de inicio.</p>"
 
     nav = datos.get("Navegadores") or []
     if nav:
@@ -3373,7 +3618,7 @@ def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
               f"<tbody>{filas_discos}</tbody></table><br>"
               "<table><thead><tr><th>Unidad</th><th>Sistema de archivos</th><th>Total</th><th>Libre</th></tr></thead>"
               f"<tbody>{filas_part}</tbody></table></div>")
-           + f"<div class='seccion'><h2>Programas al inicio ({len(datos['Inicio'])})</h2>{tabla_inicio}</div>"
+           + f"<div class='seccion'><h2>Programas al inicio &middot; {esc(_texto_entradas_inicio(resumen_inicio))}</h2>{tabla_inicio}</div>"
            if licenciado else
            f"<div class='seccion'><h2>Detalle tecnico</h2>"
            + "<p class='sin-cambios'>El informe completo (diagnostico automatico, metricas del sistema, hardware, almacenamiento y SMART, programas al inicio) esta incluido en la version para tecnicos.</p>")
@@ -3445,6 +3690,8 @@ def generar_html_diferencias(a, b, et_a, et_b, servicio=None, para_pdf=False):
     a["Inicio"] = _inicio_limpio(a.get("Inicio") or [])
     b = dict(b)
     b["Inicio"] = _inicio_limpio(b.get("Inicio") or [])
+    resumen_inicio_a = _inicio_resumen(a)
+    resumen_inicio_b = _inicio_resumen(b)
     sis = a["Sistema"]
     equipo = sis.get("Equipo", "Equipo")
     tecnico = (servicio or {}).get("Tecnico") or None
@@ -3461,11 +3708,14 @@ def generar_html_diferencias(a, b, et_a, et_b, servicio=None, para_pdf=False):
         ("Uso de memoria RAM", a["RAM"]["En_Uso_Pct"], b["RAM"]["En_Uso_Pct"], "%", "bajo", 0),
         ("Memoria virtual (swap) en uso", a["RAM"]["Swap_En_Uso_Pct"], b["RAM"]["Swap_En_Uso_Pct"], "%", "bajo", 0),
         ("Carga de CPU", a["CPU"]["Carga_Pct"], b["CPU"]["Carga_Pct"], "%", "bajo", 0),
-        ("Programas al inicio", len(a["Inicio"]), len(b["Inicio"]), "", "bajo", 0),
         ("Tiempo de encendido (uptime)", a["Uptime_Horas"], b["Uptime_Horas"], "h", "bajo", 1),
         ("Temperatura maxima", temp_maxima(a), temp_maxima(b), "&deg;C", "bajo", 1),
         ("Espacio libre en C:", libre_en("C:", a["Particiones"]), libre_en("C:", b["Particiones"]), "GB", "alto", 1),
     ]
+    if resumen_inicio_a["Estado_Conocido"] and resumen_inicio_b["Estado_Conocido"]:
+        metricas_defs.insert(3, ("Programas habilitados al inicio", resumen_inicio_a["Habilitados"], resumen_inicio_b["Habilitados"], "", "bajo", 0))
+    else:
+        metricas_defs.insert(3, ("Entradas de inicio", resumen_inicio_a["Total"], resumen_inicio_b["Total"], "", "bajo", 0))
     if a.get("Bateria") and b.get("Bateria"):
         metricas_defs.append(("Salud de bateria", a["Bateria"]["Salud_Pct"], b["Bateria"]["Salud_Pct"], "%", "alto", 1))
 
@@ -3595,7 +3845,7 @@ def generar_html_diferencias(a, b, et_a, et_b, servicio=None, para_pdf=False):
             pagina_cliente
             + "<div class='salto-pagina'></div>" + cabecera_tec
             + "<div class='seccion vacio'><h2>Sin diferencias tecnicas</h2>"
-            + "<p>Los dos escaneos son identicos en las metricas monitoreadas: rendimiento, programas de inicio,<br>"
+            + "<p>Los dos escaneos son identicos en las metricas monitoreadas: rendimiento, entradas de inicio,<br>"
             + "almacenamiento, estado SMART y diagnostico automatico no presentan cambios.</p></div>"
         )
         return _pagina(
@@ -3627,10 +3877,10 @@ def generar_html_diferencias(a, b, et_a, et_b, servicio=None, para_pdf=False):
             if not lista:
                 return "<p class='sin-cambios'>Sin cambios.</p>"
             filas = "".join(
-                f"<tr><td>{esc(p['Nombre'])}</td><td>{esc(p['Comando'])}</td><td>{esc(p['Ubicacion'])}</td></tr>"
+                f"<tr><td>{esc(p['Nombre'])}</td><td>{esc(_texto_estado_inicio(p.get('Habilitado')))}</td><td>{esc(p['Comando'])}</td><td>{esc(p['Ubicacion'])}</td></tr>"
                 for p in lista
             )
-            return ("<table><thead><tr><th style='width:26%'>Programa</th><th>Comando</th><th style='width:28%'>Origen</th></tr></thead>"
+            return ("<table><thead><tr><th style='width:22%'>Programa</th><th style='width:14%'>Estado</th><th>Comando</th><th style='width:24%'>Origen</th></tr></thead>"
                     f"<tbody>{filas}</tbody></table>")
 
         def tabla_modificados(lista):
