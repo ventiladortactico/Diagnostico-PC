@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.39"
+VERSION = "3.40"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -1934,18 +1934,51 @@ $r | ConvertTo-Json -Compress
     return _ejecutar_ps_json(script)
 
 
-def bsod_30d():
+def estabilidad_30d():
+    """Cuenta por separado BSOD confirmados y apagados inesperados (30 dias).
+
+    - BSOD confirmado: evento 1001 de WER-SystemErrorReporting con BugCheck/0x...
+      (no se cuentan los eventos 1001 de otros origenes, como StartupRepair).
+    - Apagados inesperados: Kernel-Power 41 y EventLog 6008. Ambos suelen
+      registrar el mismo episodio, por eso se toma el mayor de los dos conteos
+      en lugar de sumarlos.
+    """
     script = r"""
 try {
   $desde = (Get-Date).AddDays(-30)
-  $n = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=41,1001; StartTime=$desde } -ErrorAction SilentlyContinue).Count
-  [pscustomobject]@{ N=$n } | ConvertTo-Json -Compress
+  $ev1001 = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$desde } -ErrorAction SilentlyContinue)
+  $bsods = @($ev1001 | Where-Object {
+    $_.ProviderName -eq 'Microsoft-Windows-WER-SystemErrorReporting' -and
+    $_.Message -match '(?i)bugcheck|0x[0-9a-f]{4,}'
+  })
+  $codigos = @()
+  foreach ($e in $bsods) {
+    if ($e.Message -match '(?i)0x[0-9a-f]{4,}') { $codigos += $Matches[0].ToLower() }
+  }
+  $codigos = @($codigos | Select-Object -Unique)
+  $k41 = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; StartTime=$desde } -ErrorAction SilentlyContinue).Count
+  $e6008 = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='EventLog'; Id=6008; StartTime=$desde } -ErrorAction SilentlyContinue).Count
+  [pscustomobject]@{
+    BSOD = $bsods.Count
+    Codigos = $codigos
+    Kernel41 = $k41
+    EventLog6008 = $e6008
+    Apagados = [Math]::Max($k41, $e6008)
+  } | ConvertTo-Json -Compress
 } catch { "{}" }
 """
     r = _ejecutar_ps_json(script)
-    if isinstance(r, dict) and isinstance(r.get("N"), int):
-        return r["N"]
-    return None
+    if not isinstance(r, dict):
+        return None
+    bsod = r.get("BSOD")
+    apagados = r.get("Apagados")
+    if not isinstance(bsod, int) or not isinstance(apagados, int):
+        return None
+    codigos = r.get("Codigos") or []
+    if isinstance(codigos, str):
+        codigos = [codigos]
+    codigos = [str(c).strip().lower() for c in codigos if str(c).strip()]
+    return {"BSOD": bsod, "Apagados": apagados, "Codigos": codigos}
 
 
 def actualizaciones_windows():
@@ -2374,6 +2407,41 @@ def reparar(accion, progreso=None, origen=None):
     raise ValueError("Accion de reparacion desconocida.")
 
 
+def _estabilidad_datos(datos):
+    """Devuelve (bsod, apagados, legado, codigos).
+
+    legado es el total mezclado de escaneos guardados con versiones anteriores
+    (antes de separar pantallas azules confirmadas de apagados inesperados).
+    """
+    datos = datos or {}
+    apagados = datos.get("Apagados_Inesperados_30d")
+    bsod = datos.get("BSOD_30d")
+    codigos = datos.get("BSOD_Codigos_30d") or []
+    if isinstance(apagados, int):
+        return (bsod if isinstance(bsod, int) else 0), apagados, None, codigos
+    if isinstance(bsod, int):
+        return None, None, bsod, []
+    return None, None, None, []
+
+
+def _texto_codigos_bsod(codigos):
+    if isinstance(codigos, str):
+        codigos = [codigos]
+    partes = []
+    for c in codigos or []:
+        s = str(c or "").strip()
+        if not s:
+            continue
+        if s.lower().startswith("0x"):
+            resto = s[2:].upper().lstrip("0") or "0"
+            s = "0x" + resto
+        else:
+            s = s.upper()
+        if s not in partes:
+            partes.append(s)
+    return (" (" + ", ".join(partes) + ")") if partes else ""
+
+
 def recomendaciones_comerciales(datos):
     rec = []
     for d in datos.get("Discos_Fisicos", []):
@@ -2408,9 +2476,18 @@ def recomendaciones_comerciales(datos):
             rec.append(("info", f"Queda 1 slot de RAM libre de {slots['Slots']}."))
         else:
             rec.append(("info", f"Quedan {libres} slots de RAM libres de {slots['Slots']}."))
-    bsod = datos.get("BSOD_30d")
-    if isinstance(bsod, int) and bsod >= 2:
-        rec.append(("problema", f"Se registraron {bsod} pantallas azules en 30 dias. Se recomienda revisar drivers, memoria y registro del sistema."))
+    bsod, apagones, legado, codigos = _estabilidad_datos(datos)
+    if bsod:
+        etiqueta = _texto_codigos_bsod(codigos)
+        if bsod >= 2:
+            rec.append(("problema", f"Se registraron {bsod} pantallas azules confirmadas{etiqueta} en 30 dias. Se recomienda revisar drivers, memoria y registro del sistema."))
+        else:
+            rec.append(("atencion", f"Se registro 1 pantalla azul confirmada{etiqueta} en 30 dias. Conviene revisar drivers, memoria y estabilidad del sistema."))
+    if isinstance(apagones, int):
+        if apagones >= 5:
+            rec.append(("problema", f"Se registraron {apagones} apagados inesperados en 30 dias (Kernel-Power 41 / EventLog 6008). Revisar energia, disco, drivers y memoria."))
+        elif apagones >= 2:
+            rec.append(("atencion", f"Se registraron {apagones} apagados inesperados en 30 dias. Conviene monitorear la estabilidad del equipo."))
     temp = temp_maxima(datos)
     if temp is not None and temp > TEMP_MAX_ATENCION:
         rec.append(("atencion", "El equipo alcanza temperaturas altas. Un servicio de limpieza interna y pasta termica previene fallas mayores."))
@@ -2479,7 +2556,10 @@ def escanear(progreso=None):
     uptime = round((datetime.now().timestamp() - psutil.boot_time()) / 3600, 1)
 
     paso("Revisando seguridad y actualizaciones...")
-    bsod = bsod_30d()
+    estabilidad = estabilidad_30d() or {}
+    bsod = estabilidad.get("BSOD")
+    apagones = estabilidad.get("Apagados")
+    codigos_bsod = estabilidad.get("Codigos") or []
     upd = actualizaciones_windows()
     av = antivirus_estado() or []
     nav = navegadores_instalados() or []
@@ -2509,6 +2589,8 @@ def escanear(progreso=None):
         "Uptime_Horas": uptime,
         "Slots_RAM": slots,
         "BSOD_30d": bsod,
+        "BSOD_Codigos_30d": codigos_bsod,
+        "Apagados_Inesperados_30d": apagones,
         "WindowsUpdate": upd,
         "Antivirus": av,
         "Navegadores": sorted(nav, key=lambda n: (n.get("Nombre") or "").lower()),
@@ -2660,12 +2742,24 @@ def diagnosticar(datos):
     if uptime is not None and uptime >= UMBRAL_UPTIME_HORAS:
         add("atencion", "Sistema", f"Sin reiniciar hace {fmt(uptime / 24, 0)} dias", "Un reinicio libera memoria y aplica actualizaciones pendientes.")
 
-    bsod = datos.get("BSOD_30d")
-    if isinstance(bsod, int) and bsod > 0:
-        if bsod >= 2:
-            add("problema", "Sistema", f"{bsod} pantallas azules en 30 dias", "El visor de eventos registra apagados inesperados o errores de pantalla azul. Revisar drivers, memoria y estabilidad del sistema.")
-        else:
-            add("atencion", "Sistema", f"1 evento de apagado inesperado en 30 dias", "Se registro una pantalla azul o apagon en el visor de eventos. Conviene monitorear.")
+    bsod, apagones, legado, codigos = _estabilidad_datos(datos)
+    if legado is not None:
+        if legado > 0:
+            add("info", "Sistema", f"{legado} eventos de apagado inesperado o error del sistema en 30 dias (registro anterior)", "Ese escaneo se guardo con una version anterior que mezclaba pantallas azules y apagados. Volve a escanear para ver el detalle separado.")
+    else:
+        if bsod:
+            etiqueta = _texto_codigos_bsod(codigos)
+            if bsod >= 2:
+                add("problema", "Sistema", f"{bsod} pantallas azules confirmadas{etiqueta} en 30 dias", "El visor de eventos registro eventos BugCheck confirmados (WER-SystemErrorReporting). Revisar drivers, memoria y estabilidad del sistema.")
+            else:
+                add("atencion", "Sistema", f"1 pantalla azul confirmada{etiqueta} en 30 dias", "El visor de eventos registro un evento BugCheck confirmado (WER-SystemErrorReporting). Revisar drivers, memoria y estabilidad del sistema.")
+        if isinstance(apagones, int):
+            if apagones >= 5:
+                add("problema", "Sistema", f"{apagones} apagados inesperados en 30 dias", "El visor de eventos registro eventos Kernel-Power 41 / EventLog 6008. Pueden deberse a cortes de energia, cuelgues, reinicios forzados o fallas de hardware. Revisar energia, disco, drivers y memoria.")
+            elif apagones >= 2:
+                add("atencion", "Sistema", f"{apagones} apagados inesperados en 30 dias", "El visor de eventos registro eventos Kernel-Power 41 / EventLog 6008. Conviene monitorear la estabilidad del equipo.")
+            elif apagones == 1:
+                add("info", "Sistema", "1 apagado inesperado en 30 dias", "El visor de eventos registro un apagado no limpio (Kernel-Power 41 / EventLog 6008). Conviene monitorear.")
 
     bat = datos.get("Bateria") or {}
     ciclos = bat.get("Ciclos")
@@ -3060,12 +3154,18 @@ def _html_seccion_seguridad(datos):
     if inst is not None:
         wu_txt += f"<br>Ultima instalacion: {_hace_dias(inst)}"
     filas.append(f"<tr><td><b>Actualizaciones de Windows</b></td><td>{wu_txt}</td></tr>")
-    bsod = datos.get("BSOD_30d")
-    if isinstance(bsod, int):
-        bsod_txt = f"{bsod} en los ultimos 30 dias" if bsod else "Ninguna en los ultimos 30 dias"
+    bsod, apagones, legado, codigos = _estabilidad_datos(datos)
+    if legado is not None:
+        legado_txt = f"{legado} en los ultimos 30 dias (registro anterior; volve a escanear para ver el detalle)" if legado else "Ninguno en los ultimos 30 dias"
+        filas.append(f"<tr><td><b>Eventos de apagado inesperado o error del sistema</b></td><td>{legado_txt}</td></tr>")
+    elif bsod is not None or isinstance(apagones, int):
+        etiqueta = _texto_codigos_bsod(codigos)
+        bsod_txt = (f"{bsod}{etiqueta} en los ultimos 30 dias" if bsod else "Ninguna en los ultimos 30 dias")
+        apagones_txt = f"{apagones} en los ultimos 30 dias" if apagones else "Ninguno en los ultimos 30 dias"
+        filas.append(f"<tr><td><b>Pantallas azules confirmadas (BugCheck)</b></td><td>{bsod_txt}</td></tr>")
+        filas.append(f"<tr><td><b>Apagados inesperados (Kernel-Power 41 / EventLog 6008)</b></td><td>{apagones_txt}</td></tr>")
     else:
-        bsod_txt = "<span class='neutro'>No disponible</span>"
-    filas.append(f"<tr><td><b>Pantallas azules (BSOD)</b></td><td>{bsod_txt}</td></tr>")
+        filas.append("<tr><td><b>Pantallas azules (BSOD)</b></td><td><span class='neutro'>No disponible</span></td></tr>")
     return "".join(filas)
 
 
