@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.41"
+VERSION = "3.42"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -2302,7 +2302,8 @@ def servicios_terceros():
     script = r"""
 Get-CimInstance Win32_Service -ErrorAction SilentlyContinue -Filter "StartMode='Auto' AND State='Running'" |
   Where-Object { $_.PathName -and $_.PathName -notmatch '\\Windows\\' -and $_.PathName -notmatch 'WindowsApps' -and $_.PathName -notmatch 'ClickToRun' -and $_.PathName -notmatch 'GameInput' -and $_.PathName -notmatch 'Windows Defender' } |
-  Select-Object -First 20 @{N='Nombre';E={$_.Name}}, @{N='Mostrar';E={$_.DisplayName}}, @{N='Ruta';E={$_.PathName}} |
+  Sort-Object Name |
+  Select-Object @{N='Nombre';E={$_.Name}}, @{N='Mostrar';E={$_.DisplayName}}, @{N='Ruta';E={$_.PathName}}, @{N='Inicio';E={[string]$_.StartMode}}, @{N='Estado';E={[string]$_.State}} |
   ConvertTo-Json -Compress
 """
     return _ps_lista(_ejecutar_ps_json(script))
@@ -2311,8 +2312,13 @@ Get-CimInstance Win32_Service -ErrorAction SilentlyContinue -Filter "StartMode='
 def tareas_terceros():
     script = r"""
 Get-ScheduledTask -ErrorAction SilentlyContinue |
-  Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and $_.State -ne 'Disabled' } |
-  Select-Object -First 12 | ForEach-Object {
+  Where-Object {
+    $_.TaskPath -notlike '\Microsoft\*' -and
+    $_.State -ne 'Disabled' -and
+    @($_.Triggers | Where-Object { $_.Enabled -ne $false }).Count -gt 0
+  } |
+  Sort-Object TaskPath, TaskName |
+  ForEach-Object {
     $acc = $_.Actions | Select-Object -First 1
     [pscustomobject]@{
       Nombre = $_.TaskName
@@ -3530,12 +3536,12 @@ def generar_html_escaneo(datos, num, servicio=None, para_pdf=False):
                       f"<tbody>{filas_temp}</tbody></table>")
     filas_ter = []
     for s in serv_ter:
-        filas_ter.append(f"<tr><td>{esc(s.get('Nombre', '') or s.get('Mostrar', ''))}</td><td>{esc(s.get('Ruta') or 'N/D')}</td><td>Srv</td></tr>")
+        filas_ter.append(f"<tr><td>{esc(s.get('Nombre', '') or s.get('Mostrar', ''))}</td><td>{esc(s.get('Ruta') or 'N/D')}</td><td>Servicio</td></tr>")
     for t in tareas_ter:
-        filas_ter.append(f"<tr><td>{esc(t.get('Nombre', ''))}</td><td>{esc(t.get('Ejecuta') or 'N/D')}</td><td>Tarea</td></tr>")
+        filas_ter.append(f"<tr><td>{esc(t.get('Nombre', ''))}</td><td>{esc(t.get('Ejecuta') or 'N/D')}</td><td>Tarea programada</td></tr>")
     tabla_ter = ""
     if filas_ter:
-        tabla_ter = ("<div class='sub-bloque'>Servicios y tareas iniciados fuera de Windows</div>"
+        tabla_ter = ("<div class='sub-bloque'>Servicios y tareas de terceros activos (al momento del escaneo)</div>"
                      "<table><thead><tr><th>Nombre</th><th>Ruta / Ejecutable</th><th style='width:15%'>Tipo</th></tr></thead>"
                      f"<tbody>{''.join(filas_ter)}</tbody></table>")
     if tabla_temp or tabla_ter:
