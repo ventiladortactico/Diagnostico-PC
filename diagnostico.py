@@ -6,23 +6,316 @@ import webbrowser
 from tkinter import BooleanVar, filedialog, messagebox
 
 import customtkinter as ctk
+from PIL import Image
 
 import firebase_config
 import nucleo
 
 
+# --- Paleta y tipografia (alineadas con el sitio web) -----------------------
 ACENTO = "#3b82f6"
+ACENTO_CLARO = "#60a5fa"
+ACENTO_FUERTE = "#2f6fed"
+ACENTO_HOVER = "#2563eb"
 VERDE = "#10b981"
+VERDE_CLARO = "#34d399"
+VERDE_OSCURO = "#059669"
 ROJO = "#ef4444"
+ROJO_CLARO = "#fb7185"
 AMBAR = "#f59e0b"
+AMBAR_CLARO = "#fbbf24"
 GRIS = "#94a3b8"
-FONDO = "#0b0f17"
-PANEL = "#111827"
-CARD = "#1e293b"
-BORDE = "#334155"
+
+FONDO = "#080c14"
+FONDO_2 = "#0b0f17"
+PANEL = "#0d1422"
+BARRA = "#0a101b"
+CARD = "#121b2a"
+CARD_2 = "#1e293b"
+CAMPO = "#0b1320"
+BORDE = "#232e3f"
+GHOST = "#0f1625"
+BORDE_FUERTE = "#334155"
 TEXTO = "#f8fafc"
 TEXTO2 = "#94a3b8"
 TEXTO3 = "#64748b"
+
+FUENTE = "Segoe UI"
+MONO = "Consolas"
+_ICONOS_CACHE = {}
+
+
+def _rgb(color):
+    c = color.lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _icono(nombre, color=TEXTO2, tam=16):
+    """Carga un icono PNG de ui_icons y lo tiñe con el color pedido."""
+    clave = ("icono", nombre, color, tam)
+    if clave in _ICONOS_CACHE:
+        return _ICONOS_CACHE[clave]
+    imagen = None
+    try:
+        ruta = nucleo.recurso(os.path.join("ui_icons", f"{nombre}.png"))
+        with Image.open(ruta) as src:
+            base = src.convert("RGBA")
+        r, g, b = _rgb(color)
+        tenida = Image.new("RGBA", base.size, (r, g, b, 0))
+        tenida.putalpha(base.getchannel("A"))
+        imagen = ctk.CTkImage(light_image=tenida, dark_image=tenida, size=(tam, tam))
+    except Exception:
+        imagen = None
+    _ICONOS_CACHE[clave] = imagen
+    return imagen
+
+
+def _logo(tam=38):
+    clave = ("logo", tam)
+    if clave not in _ICONOS_CACHE:
+        imagen = None
+        try:
+            with Image.open(nucleo.recurso("optichek_logo.png")) as src:
+                base = src.convert("RGBA")
+            imagen = ctk.CTkImage(light_image=base, dark_image=base, size=(tam, tam))
+        except Exception:
+            imagen = None
+        _ICONOS_CACHE[clave] = imagen
+    return _ICONOS_CACHE[clave]
+
+
+def _cargar_fuentes():
+    """Registra las fuentes Inter y JetBrains Mono del programa (sin instalarlas)."""
+    try:
+        import ctypes
+        carpeta = nucleo.recurso("fonts")
+        if not os.path.isdir(carpeta):
+            return
+        for nombre in sorted(os.listdir(carpeta)):
+            if nombre.lower().endswith(".ttf"):
+                ctypes.windll.gdi32.AddFontResourceExW(os.path.join(carpeta, nombre), 0x10, 0)
+    except Exception:
+        pass
+
+
+def _detectar_fuentes():
+    global FUENTE, MONO
+    try:
+        import tkinter.font as tkfont
+        familias = set(tkfont.families())
+        for nombre in ("Inter", "Segoe UI Variable Text", "Segoe UI"):
+            if nombre in familias:
+                FUENTE = nombre
+                break
+        for nombre in ("JetBrains Mono", "Cascadia Mono", "Consolas"):
+            if nombre in familias:
+                MONO = nombre
+                break
+    except Exception:
+        pass
+
+
+def _f(tam=12, peso="normal"):
+    return (FUENTE, tam, peso) if peso != "normal" else (FUENTE, tam)
+
+
+def _fm(tam=9, peso="bold"):
+    return (MONO, tam, peso) if peso != "normal" else (MONO, tam)
+
+
+def _estado_colores(clase_estado):
+    """Devuelve (texto, fondo, borde) para un estado de diagnostico."""
+    if clase_estado == "pill-ok":
+        return VERDE_CLARO, "#0b2a22", "#14532d"
+    if clase_estado == "pill-warn":
+        return AMBAR_CLARO, "#2a1f0a", "#5a3d0d"
+    if clase_estado == "pill-mal":
+        return ROJO_CLARO, "#2c1114", "#7f1d1d"
+    return TEXTO2, CARD_2, BORDE
+
+
+def _estado_lindo(clase_estado):
+    return {
+        "pill-ok": "Sin hallazgos críticos",
+        "pill-warn": "Funciona con observaciones",
+        "pill-mal": "Requiere atención urgente",
+    }.get(clase_estado, "Sin datos")
+
+
+def _estado_corto(clase_estado):
+    return {
+        "pill-ok": "Sin hallazgos",
+        "pill-warn": "Con observaciones",
+        "pill-mal": "Atención urgente",
+    }.get(clase_estado, "Sin datos")
+
+
+def _kicker(master, texto, color=ACENTO_CLARO, tam=9):
+    return ctk.CTkLabel(master, text=texto.upper(), font=_fm(tam), text_color=color, anchor="w")
+
+
+def _btn_primario(master, texto, command, icono=None, height=40, font=None, **kwargs):
+    return ctk.CTkButton(
+        master,
+        text=texto,
+        command=command,
+        height=height,
+        corner_radius=12,
+        border_width=1,
+        border_color="#4f8df8",
+        fg_color=ACENTO_FUERTE,
+        hover_color=ACENTO_HOVER,
+        text_color="#ffffff",
+        font=font or _f(13, "bold"),
+        image=_icono(icono, "#ffffff", 17) if icono else None,
+        compound="left",
+        **kwargs,
+    )
+
+
+def _btn_ghost(master, texto, command, icono=None, color=TEXTO, borde=BORDE, hover=CARD_2,
+               height=34, font=None, icono_color=None, **kwargs):
+    return ctk.CTkButton(
+        master,
+        text=texto,
+        command=command,
+        height=height,
+        corner_radius=10,
+        fg_color=GHOST,
+        hover_color=hover,
+        border_width=1,
+        border_color=borde,
+        text_color=color,
+        font=font or _f(12),
+        image=_icono(icono, icono_color or color, 15) if icono else None,
+        compound="left",
+        **kwargs,
+    )
+
+
+def _btn_nav(master, texto, command, icono=None, color="#cbd5e1", height=32, font=None):
+    return ctk.CTkButton(
+        master,
+        text=texto,
+        command=command,
+        height=height,
+        corner_radius=8,
+        fg_color="transparent",
+        hover_color=CARD_2,
+        border_width=0,
+        anchor="w",
+        text_color=color,
+        font=font or _f(12),
+        image=_icono(icono, TEXTO2, 16) if icono else None,
+        compound="left",
+        border_spacing=8,
+    )
+
+
+def _entrada(master, placeholder="", height=38, show=None, **kwargs):
+    return ctk.CTkEntry(
+        master,
+        height=height,
+        corner_radius=10,
+        fg_color=CAMPO,
+        border_color=BORDE,
+        border_width=1,
+        text_color=TEXTO,
+        placeholder_text_color=TEXTO3,
+        font=_f(12),
+        placeholder_text=placeholder,
+        show=show or "",
+        **kwargs,
+    )
+
+
+def _textbox(master, height=95):
+    return ctk.CTkTextbox(
+        master,
+        height=height,
+        corner_radius=10,
+        fg_color=CAMPO,
+        border_width=1,
+        border_color=BORDE,
+        text_color=TEXTO,
+        font=_f(12),
+    )
+
+
+def _check(master, texto, variable, tam=12):
+    return ctk.CTkCheckBox(
+        master,
+        text=texto,
+        variable=variable,
+        font=_f(tam),
+        checkbox_width=18,
+        checkbox_height=18,
+        corner_radius=5,
+        border_width=2,
+        border_color=BORDE_FUERTE,
+        fg_color=ACENTO,
+        hover_color=ACENTO_HOVER,
+        checkmark_color="#ffffff",
+        text_color="#cbd5e1",
+    )
+
+
+def _vincular_clic(widget, command, hover=None):
+    """Hace clickeable un frame (y sus hijos) con cursor de mano y hover opcional."""
+    try:
+        widget._fg_normal = widget.cget("fg_color")
+    except Exception:
+        widget._fg_normal = None
+
+    def entrar(_e):
+        if hover is not None:
+            try:
+                widget.configure(fg_color=hover)
+            except Exception:
+                pass
+
+    def salir(_e):
+        if hover is not None and getattr(widget, "_fg_normal", None):
+            try:
+                widget.configure(fg_color=widget._fg_normal)
+            except Exception:
+                pass
+
+    def aplicar(w):
+        try:
+            w.configure(cursor="hand2")
+        except Exception:
+            pass
+        w.bind("<Button-1>", lambda _e: command())
+        if hover is not None:
+            w.bind("<Enter>", entrar)
+            w.bind("<Leave>", salir)
+        for hijo in w.winfo_children():
+            aplicar(hijo)
+
+    aplicar(widget)
+
+
+def _titulo_oscuro(ventana):
+    """Pinta la barra de titulo nativa con el tema oscuro (silencioso si no se puede)."""
+    try:
+        import ctypes
+        ventana.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(ventana.winfo_id())
+        hwnd = hwnd or ventana.winfo_id()
+        dwm = ctypes.windll.dwmapi
+        valor = ctypes.c_int(1)
+        dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(valor), ctypes.sizeof(valor))
+        color = ctypes.c_int(0x001B100A)  # #0a101b en COLORREF (BGR)
+        dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(color), ctypes.sizeof(color))
+        texto = ctypes.c_int(0x00FCFAF8)  # #f8fafc
+        dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(texto), ctypes.sizeof(texto))
+        borde = ctypes.c_int(0x0033291E)  # #1e293b
+        dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(borde), ctypes.sizeof(borde))
+    except Exception:
+        pass
 
 
 def centrar_dialogo(dialogo, master, ancho=420, alto=360):
@@ -44,39 +337,43 @@ class DialogoServicio(ctk.CTkToplevel):
         self.resizable(False, False)
         self.transient(master)
         self.configure(fg_color=FONDO)
-        centrar_dialogo(self, master, 420, 360)
+        centrar_dialogo(self, master, 440, 412)
         self.grab_set()
+        self.after(40, lambda: _titulo_oscuro(self))
 
         cfg = nucleo.leer_config()
 
-        ctk.CTkLabel(self, text="NUEVO SERVICIO", font=("Segoe UI", 18, "bold"), text_color=ACENTO).pack(pady=(24, 2))
+        _kicker(self, "Nuevo servicio").pack(pady=(26, 4))
+        ctk.CTkLabel(self, text="Crear servicio", font=_f(21, "bold"), text_color=TEXTO).pack()
         ctk.CTkLabel(
             self,
-            text="Los escaneos de este equipo quedaran agrupados bajo\nun ID unico, junto a los demas servicios del historial.",
-            font=("Segoe UI", 12),
-            text_color=GRIS,
+            text="Los escaneos de este equipo quedan agrupados bajo un ID único,\njunto a los demás servicios del historial.",
+            font=_f(11),
+            text_color=TEXTO2,
             justify="center",
-        ).pack()
+        ).pack(pady=(6, 0))
 
         cont = ctk.CTkFrame(self, fg_color="transparent")
-        cont.pack(fill="both", expand=True, padx=36, pady=14)
+        cont.pack(fill="both", expand=True, padx=34, pady=14)
 
-        ctk.CTkLabel(cont, text="Cliente", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(6, 2))
-        self.ent_cliente = ctk.CTkEntry(cont, height=34, placeholder_text="Nombre del cliente")
+        ctk.CTkLabel(cont, text="Cliente", font=_f(11, "bold"), text_color="#cbd5e1", anchor="w").pack(fill="x", pady=(4, 5))
+        self.ent_cliente = _entrada(cont, "Nombre del cliente")
         self.ent_cliente.pack(fill="x")
         self.ent_cliente.focus()
 
-        ctk.CTkLabel(cont, text="Tecnico asignado (opcional)", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(12, 2))
-        self.ent_tecnico = ctk.CTkEntry(cont, height=34, placeholder_text="Tu nombre")
+        ctk.CTkLabel(cont, text="Técnico asignado (opcional)", font=_f(11, "bold"), text_color="#cbd5e1", anchor="w").pack(
+            fill="x", pady=(12, 5)
+        )
+        self.ent_tecnico = _entrada(cont, "Tu nombre")
         if cfg.get("ultimo_tecnico"):
             self.ent_tecnico.insert(0, cfg["ultimo_tecnico"])
         self.ent_tecnico.pack(fill="x")
 
-        self.lbl_error = ctk.CTkLabel(cont, text="", font=("Segoe UI", 12), text_color=ROJO)
+        self.lbl_error = ctk.CTkLabel(cont, text="", font=_f(11), text_color=ROJO_CLARO)
         self.lbl_error.pack(pady=(8, 0))
 
-        ctk.CTkButton(self, text="Crear servicio", height=40, font=("Segoe UI", 14, "bold"), command=self._crear).pack(
-            fill="x", padx=36, pady=(0, 10)
+        _btn_primario(self, "Crear servicio", self._crear, icono="check", height=42).pack(
+            fill="x", padx=34, pady=(0, 22)
         )
         self.bind("<Return>", lambda e: self._crear())
 
@@ -104,66 +401,72 @@ class DialogoRecomendaciones(ctk.CTkToplevel):
         self.al_guardar = al_guardar
         self.title(f"Recomendaciones del escaneo #{num:03d}")
         self.resizable(True, True)
-        self.minsize(520, 420)
+        self.minsize(560, 460)
         self.transient(master)
         self.configure(fg_color=FONDO)
-        alto = min(760, max(480, self.winfo_screenheight() - 120))
+        alto = min(780, max(520, self.winfo_screenheight() - 120))
         centrar_dialogo(self, master, 660, alto)
         self.grab_set()
+        self.after(40, lambda: _titulo_oscuro(self))
 
         botones = ctk.CTkFrame(self, fg_color="transparent")
-        botones.pack(side="bottom", fill="x", padx=24, pady=(10, 16))
+        botones.pack(side="bottom", fill="x", padx=24, pady=(10, 18))
 
-        contenedor = ctk.CTkScrollableFrame(self, fg_color=FONDO, corner_radius=0)
+        contenedor = ctk.CTkScrollableFrame(
+            self, fg_color=FONDO, corner_radius=0,
+            scrollbar_button_color="#22304a", scrollbar_button_hover_color=BORDE_FUERTE,
+        )
         contenedor.pack(fill="both", expand=True)
 
+        cab = ctk.CTkFrame(contenedor, fg_color="transparent")
+        cab.pack(fill="x", padx=24, pady=(22, 0))
+        _kicker(cab, "Modo técnico").pack(anchor="w")
         ctk.CTkLabel(
-            contenedor, text="RECOMENDACIONES DEL TECNICO",
-            font=("Segoe UI", 17, "bold"), text_color=ACENTO,
-        ).pack(pady=(20, 2))
+            cab, text="Recomendaciones del técnico", font=_f(19, "bold"), text_color=TEXTO, anchor="w"
+        ).pack(anchor="w", pady=(2, 0))
         ctk.CTkLabel(
-            contenedor,
-            text=f"Escaneo #{num:03d} - {nucleo.nombre_escaneo(datos, num)}",
-            font=("Segoe UI", 11), text_color=TEXTO3,
-        ).pack()
+            cab,
+            text=f"Escaneo #{num:03d} · {nucleo.nombre_escaneo(datos, num)}",
+            font=_fm(9, "normal"), text_color=TEXTO3, anchor="w",
+        ).pack(anchor="w", pady=(4, 0))
 
         actuales = set(nucleo.recomendaciones_manuales(datos))
 
         automaticas = nucleo.recomendaciones_comerciales(datos)
         if automaticas:
             ctk.CTkLabel(
-                contenedor, text="Diagnostico automatico (siempre se incluye en el informe)",
-                font=("Segoe UI", 12, "bold"), text_color=TEXTO, anchor="w",
-            ).pack(fill="x", padx=24, pady=(12, 4))
-            marco_auto = ctk.CTkFrame(contenedor, fg_color=CARD, corner_radius=8)
+                contenedor, text="Diagnóstico automático (siempre se incluye en el informe)",
+                font=_f(12, "bold"), text_color="#cbd5e1", anchor="w",
+            ).pack(fill="x", padx=24, pady=(18, 6))
+            marco_auto = ctk.CTkFrame(contenedor, fg_color=CARD, corner_radius=12, border_width=1, border_color=BORDE)
             marco_auto.pack(fill="x", padx=24)
             for sev, texto in automaticas:
-                color = {"problema": ROJO, "atencion": AMBAR, "ok": VERDE, "info": GRIS}.get(sev, GRIS)
+                color = {"problema": ROJO_CLARO, "atencion": AMBAR_CLARO, "ok": VERDE_CLARO, "info": GRIS}.get(sev, GRIS)
+                fila = ctk.CTkFrame(marco_auto, fg_color="transparent")
+                fila.pack(fill="x", padx=12, pady=4)
+                ctk.CTkLabel(fila, text="●", font=_f(8), text_color=color).pack(side="left", anchor="n", padx=(0, 6), pady=(3, 0))
                 ctk.CTkLabel(
-                    marco_auto, text=f"•  {texto}", font=("Segoe UI", 11),
-                    text_color=color, anchor="w", justify="left", wraplength=580,
-                ).pack(anchor="w", padx=12, pady=3)
+                    fila, text=texto, font=_f(11), text_color="#cbd5e1",
+                    anchor="w", justify="left", wraplength=530,
+                ).pack(side="left", fill="x", expand=True)
 
         ctk.CTkLabel(
-            contenedor, text="Sugerencias rapidas (marca las que quieras agregar)",
-            font=("Segoe UI", 12, "bold"), text_color=TEXTO, anchor="w",
-        ).pack(fill="x", padx=24, pady=(14, 4))
-        panel = ctk.CTkFrame(contenedor, fg_color=CARD, corner_radius=8)
+            contenedor, text="Sugerencias rápidas (marcá las que quieras agregar)",
+            font=_f(12, "bold"), text_color="#cbd5e1", anchor="w",
+        ).pack(fill="x", padx=24, pady=(16, 6))
+        panel = ctk.CTkFrame(contenedor, fg_color=CARD, corner_radius=12, border_width=1, border_color=BORDE)
         panel.pack(fill="x", padx=24)
         self.vars = {}
         for texto in nucleo.RECOMENDACIONES_SUGERIDAS:
             var = BooleanVar(value=texto in actuales)
             self.vars[texto] = var
-            ctk.CTkCheckBox(
-                panel, text=texto, variable=var, font=("Segoe UI", 12),
-                checkbox_width=20, checkbox_height=20,
-            ).pack(anchor="w", padx=10, pady=5)
+            _check(panel, texto, var).pack(anchor="w", padx=14, pady=6)
 
         ctk.CTkLabel(
-            contenedor, text="Otras recomendaciones (una por linea)",
-            font=("Segoe UI", 12, "bold"), text_color=TEXTO, anchor="w",
-        ).pack(fill="x", padx=24, pady=(14, 4))
-        self.txt = ctk.CTkTextbox(contenedor, height=95, font=("Segoe UI", 12))
+            contenedor, text="Otras recomendaciones (una por línea)",
+            font=_f(12, "bold"), text_color="#cbd5e1", anchor="w",
+        ).pack(fill="x", padx=24, pady=(16, 6))
+        self.txt = _textbox(contenedor, height=100)
         self.txt.pack(fill="x", padx=24)
         libres = [t for t in actuales if t not in nucleo.RECOMENDACIONES_SUGERIDAS]
         if libres:
@@ -171,20 +474,16 @@ class DialogoRecomendaciones(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             contenedor,
-            text="Estas recomendaciones se copian automaticamente al proximo escaneo del servicio.",
-            font=("Segoe UI", 10), text_color=TEXTO3, anchor="w", justify="left", wraplength=580,
-        ).pack(fill="x", padx=24, pady=(6, 0))
+            text="Estas recomendaciones se copian automáticamente al próximo escaneo del servicio.",
+            font=_f(10), text_color=TEXTO3, anchor="w", justify="left", wraplength=560,
+        ).pack(fill="x", padx=24, pady=(8, 4))
 
-        ctk.CTkButton(
-            botones, text="Cancelar", height=36, fg_color="transparent",
-            border_width=1, border_color=BORDE, hover_color=CARD, text_color=TEXTO,
-            command=self._cerrar,
-        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
-        ctk.CTkButton(
-            botones, text="Guardar recomendaciones", height=36, fg_color=ACENTO,
-            hover_color="#1d4ed8", text_color="#ffffff", font=("Segoe UI", 13, "bold"),
-            command=self._guardar,
-        ).pack(side="left", expand=True, fill="x", padx=(6, 0))
+        _btn_ghost(botones, "Cancelar", self._cerrar, height=38, font=_f(12, "bold")).pack(
+            side="left", expand=True, fill="x", padx=(0, 6)
+        )
+        _btn_primario(botones, "Guardar recomendaciones", self._guardar, icono="check", height=38).pack(
+            side="left", expand=True, fill="x", padx=(6, 0)
+        )
 
     def _cerrar(self):
         try:
@@ -213,31 +512,41 @@ class DialogoRecomendaciones(ctk.CTkToplevel):
 class DialogoModoTecnico(ctk.CTkToplevel):
     def __init__(self, master):
         super().__init__(master)
-        self.title("Modo tecnico")
+        self.title("Modo técnico")
         self.resizable(False, False)
         self.transient(master)
         self.configure(fg_color=FONDO)
-        centrar_dialogo(self, master, 560, 620)
+        centrar_dialogo(self, master, 560, 650)
         self.grab_set()
+        self.after(40, lambda: _titulo_oscuro(self))
 
-        ctk.CTkLabel(self, text="MODO TECNICO", font=("Segoe UI", 18, "bold"), text_color=ACENTO).pack(pady=(22, 2))
+        cab = ctk.CTkFrame(self, fg_color="transparent")
+        cab.pack(fill="x", padx=34, pady=(22, 0))
+        _kicker(cab, "Modo técnico").pack(anchor="w")
+        ctk.CTkLabel(cab, text="Tu cuenta de técnico", font=_f(21, "bold"), text_color=TEXTO, anchor="w").pack(
+            anchor="w", pady=(2, 0)
+        )
         ctk.CTkLabel(
-            self,
+            cab,
             text=(
-                "Con tu cuenta de tecnico generas PDFs con tu logo y WhatsApp.\n"
+                "Con tu cuenta generás PDFs con tu logo y WhatsApp.\n"
                 + (
-                    "Paga la licencia y tu cuenta se activa sola."
+                    "Pagá la licencia y tu cuenta se activa sola."
                     if nucleo.pago_automatico()
-                    else "Paga la licencia y el creador activa tu cuenta."
+                    else "Pagá la licencia y el creador activa tu cuenta."
                 )
             ),
-            font=("Segoe UI", 12),
-            text_color=GRIS,
-            justify="center",
-        ).pack()
+            font=_f(11),
+            text_color=TEXTO2,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(6, 0))
+
+        sep = ctk.CTkFrame(self, height=1, fg_color=BORDE)
+        sep.pack(fill="x", padx=34, pady=(14, 0))
 
         self.cuerpo = ctk.CTkFrame(self, fg_color="transparent")
-        self.cuerpo.pack(fill="both", expand=True, padx=36)
+        self.cuerpo.pack(fill="both", expand=True, padx=34, pady=(6, 12))
         self._poll_activo = False
         self._poll_intentos = 0
         self._poll_cola = None
@@ -264,87 +573,104 @@ class DialogoModoTecnico(ctk.CTkToplevel):
 
     def _vista_activa(self, lic):
         self._logo = lic["logo"]
+        estado_lbl, _, _ = _estado_colores("pill-ok")
+        tarjeta = ctk.CTkFrame(self.cuerpo, fg_color=CARD, corner_radius=12, border_width=1, border_color=BORDE)
+        tarjeta.pack(fill="x", pady=(6, 10))
+        fila_estado = ctk.CTkFrame(tarjeta, fg_color="transparent")
+        fila_estado.pack(fill="x", padx=14, pady=(12, 2))
+        ctk.CTkLabel(fila_estado, text="●", font=_f(9), text_color=VERDE_CLARO).pack(side="left", padx=(0, 6))
         ctk.CTkLabel(
-            self.cuerpo,
+            fila_estado,
             text=f"Licencia activa para {lic['nombre']}",
-            font=("Segoe UI", 14, "bold"),
-            text_color=VERDE,
+            font=_f(13, "bold"),
+            text_color=VERDE_CLARO,
             anchor="w",
-        ).pack(fill="x", pady=(6, 2))
+        ).pack(side="left", fill="x", expand=True)
         ctk.CTkLabel(
-            self.cuerpo,
-            text="Suscripcion vigente — vence el " + (lic.get("vence") or "sin caducidad"),
-            font=("Segoe UI", 11),
+            tarjeta,
+            text="Suscripción vigente — vence el " + (lic.get("vence") or "sin caducidad"),
+            font=_f(11),
             text_color=TEXTO2,
             anchor="w",
-        ).pack(fill="x")
+        ).pack(fill="x", padx=14, pady=(0, 12))
 
-        ctk.CTkLabel(self.cuerpo, text="Logo (PNG, JPG, BMP, WebP o ICO)", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(8, 2))
-        fila = ctk.CTkFrame(self.cuerpo, fg_color="transparent")
+        ctk.CTkLabel(self.cuerpo, text="Logo (PNG, JPG, BMP, WebP o ICO)", font=_f(11, "bold"), text_color="#cbd5e1", anchor="w").pack(fill="x", pady=(4, 4))
+        fila = ctk.CTkFrame(self.cuerpo, fg_color=CAMPO, corner_radius=10, border_width=1, border_color=BORDE)
         fila.pack(fill="x")
         self.lbl_logo = ctk.CTkLabel(
             fila,
             text=os.path.basename(lic["logo"]) if lic["logo"] else "Sin logo",
-            font=("Segoe UI", 11),
-            text_color=GRIS,
+            font=_f(11),
+            text_color=TEXTO2,
+            anchor="w",
         )
-        self.lbl_logo.pack(side="left", fill="x", expand=True)
-        ctk.CTkButton(fila, text="Elegir...", width=90, height=28, command=self._elegir_logo).pack(side="right")
+        self.lbl_logo.pack(side="left", fill="x", expand=True, padx=(12, 6), pady=6)
+        _btn_ghost(fila, "Elegir...", self._elegir_logo, icono="folder", width=96, height=30, font=_f(11)).pack(
+            side="right", padx=(0, 6), pady=5
+        )
 
-        ctk.CTkLabel(self.cuerpo, text="WhatsApp (ej: 11 5555 4444)", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(8, 2))
-        self.ent_wa = ctk.CTkEntry(self.cuerpo, height=32)
+        ctk.CTkLabel(self.cuerpo, text="WhatsApp (ej: 11 5555 4444)", font=_f(11, "bold"), text_color="#cbd5e1", anchor="w").pack(fill="x", pady=(10, 4))
+        self.ent_wa = _entrada(self.cuerpo, "11 5555 4444", height=36)
         self.ent_wa.insert(0, lic["whatsapp"])
         self.ent_wa.pack(fill="x")
 
-        self.lbl_error = ctk.CTkLabel(self.cuerpo, text="", font=("Segoe UI", 12), text_color=ROJO)
+        self.lbl_error = ctk.CTkLabel(self.cuerpo, text="", font=_f(11), text_color=ROJO_CLARO, justify="left", wraplength=460)
         self.lbl_error.pack(pady=(6, 0))
 
         botones = ctk.CTkFrame(self.cuerpo, fg_color="transparent")
-        botones.pack(fill="x", pady=(12, 8))
-        ctk.CTkButton(botones, text="Guardar", height=34, fg_color=VERDE, hover_color="#16a34a", command=self._guardar).pack(
-            side="left", expand=True, fill="x", padx=(0, 6)
-        )
-        ctk.CTkButton(botones, text="Cerrar sesion", height=34, fg_color="transparent", text_color=ROJO, border_width=1, command=self._cerrar).pack(
-            side="left", expand=True, fill="x", padx=(6, 0)
-        )
-        ctk.CTkButton(self.cuerpo, text="Renovar suscripcion (pagar)", height=28, fg_color="transparent",
-                       text_color=ACENTO, border_width=1, border_color=BORDE, command=self._pagar).pack(fill="x", pady=(0, 4))
-        ctk.CTkButton(self.cuerpo, text="Renovar escaneando un QR (celular)", height=28, fg_color="transparent",
-                       text_color=VERDE, border_width=1, border_color=BORDE, command=self._pagar_qr).pack(fill="x", pady=(0, 4))
-        ctk.CTkButton(self.cuerpo, text="Ya pague, verificar", height=28, fg_color="transparent",
-                       text_color=VERDE, border_width=1, border_color=BORDE, command=self._verificar_pago).pack(fill="x", pady=(0, 6))
+        botones.pack(fill="x", pady=(10, 8))
+        ctk.CTkButton(
+            botones, text="Guardar", height=38, corner_radius=10, fg_color=VERDE, hover_color=VERDE_OSCURO,
+            text_color="#ffffff", font=_f(12, "bold"), image=_icono("check", "#ffffff", 16), compound="left",
+            command=self._guardar,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        _btn_ghost(
+            botones, "Cerrar sesión", self._cerrar, icono="close", color="#fca5a5", borde="#4c1d1d",
+            hover="#2a1215", height=38, font=_f(12, "bold"),
+        ).pack(side="left", expand=True, fill="x", padx=(6, 0))
+        _btn_ghost(self.cuerpo, "Renovar suscripción (pagar)", self._pagar, icono="refresh",
+                   color=ACENTO_CLARO, height=32, font=_f(11)).pack(fill="x", pady=(0, 5))
+        _btn_ghost(self.cuerpo, "Renovar escaneando un QR (celular)", self._pagar_qr, icono="qr",
+                   color=VERDE_CLARO, height=32, font=_f(11)).pack(fill="x", pady=(0, 5))
+        _btn_ghost(self.cuerpo, "Ya pagué, verificar", self._verificar_pago, icono="shield",
+                   color=VERDE_CLARO, height=32, font=_f(11)).pack(fill="x", pady=(0, 4))
 
     def _vista_login(self):
-        ctk.CTkLabel(self.cuerpo, text="Ingresa con tu cuenta de tecnico", font=("Segoe UI", 14, "bold"), anchor="w").pack(fill="x", pady=(6, 2))
+        ctk.CTkLabel(self.cuerpo, text="Ingresá con tu cuenta de técnico", font=_f(14, "bold"), text_color=TEXTO, anchor="w").pack(fill="x", pady=(6, 2))
+        ctk.CTkLabel(
+            self.cuerpo,
+            text="También podés crear una cuenta nueva si todavía no tenés una.",
+            font=_f(11), text_color=TEXTO3, anchor="w",
+        ).pack(fill="x", pady=(0, 4))
 
-        ctk.CTkLabel(self.cuerpo, text="Email", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(8, 2))
-        self.ent_email = ctk.CTkEntry(self.cuerpo, height=32, placeholder_text="tecnico@email.com")
+        ctk.CTkLabel(self.cuerpo, text="Email", font=_f(11, "bold"), text_color="#cbd5e1", anchor="w").pack(fill="x", pady=(8, 4))
+        self.ent_email = _entrada(self.cuerpo, "tecnico@email.com", height=36)
         self.ent_email.pack(fill="x")
 
-        ctk.CTkLabel(self.cuerpo, text="Contrasena", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(8, 2))
-        self.ent_pass = ctk.CTkEntry(self.cuerpo, height=32, placeholder_text="minimo 6 caracteres", show="*")
+        ctk.CTkLabel(self.cuerpo, text="Contraseña", font=_f(11, "bold"), text_color="#cbd5e1", anchor="w").pack(fill="x", pady=(10, 4))
+        self.ent_pass = _entrada(self.cuerpo, "mínimo 6 caracteres", height=36, show="*")
         self.ent_pass.pack(fill="x")
 
-        ctk.CTkLabel(self.cuerpo, text="Nombre del tecnico (solo si creas cuenta)", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(8, 2))
-        self.ent_nombre = ctk.CTkEntry(self.cuerpo, height=32, placeholder_text="Ej: Juan Perez")
+        ctk.CTkLabel(self.cuerpo, text="Nombre del técnico (solo si creás cuenta)", font=_f(11, "bold"), text_color="#cbd5e1", anchor="w").pack(fill="x", pady=(10, 4))
+        self.ent_nombre = _entrada(self.cuerpo, "Ej: Juan Pérez", height=36)
         self.ent_nombre.pack(fill="x")
         self.ent_nombre.bind("<FocusIn>", lambda e: self.ent_nombre.get())
 
-        self.lbl_error = ctk.CTkLabel(self.cuerpo, text="", font=("Segoe UI", 12), text_color=ROJO, justify="left", wraplength=440)
+        self.lbl_error = ctk.CTkLabel(self.cuerpo, text="", font=_f(11), text_color=ROJO_CLARO, justify="left", wraplength=460)
         self.lbl_error.pack(pady=(8, 0))
 
         fila = ctk.CTkFrame(self.cuerpo, fg_color="transparent")
         fila.pack(fill="x", pady=(12, 4))
-        ctk.CTkButton(fila, text="Ingresar", height=34, fg_color=ACENTO, hover_color="#1d4ed8", command=self._ingresar).pack(
+        _btn_primario(fila, "Ingresar", self._ingresar, icono="arrow", height=38, font=_f(12, "bold")).pack(
             side="left", expand=True, fill="x", padx=(0, 6)
         )
-        ctk.CTkButton(fila, text="Crear cuenta", height=34, fg_color="transparent", border_width=1, border_color=BORDE, command=self._registrar).pack(
+        _btn_ghost(fila, "Crear cuenta", self._registrar, icono="user", height=38, font=_f(12, "bold")).pack(
             side="left", expand=True, fill="x", padx=(6, 0)
         )
-        ctk.CTkButton(self.cuerpo, text="Reenviar email de verificacion", height=28,
-                      fg_color="transparent", text_color=GRIS, command=self._reenviar).pack(fill="x", pady=(6, 0))
-        ctk.CTkButton(self.cuerpo, text="Olvide mi contrasena", height=28,
-                      fg_color="transparent", text_color=GRIS, command=self._recuperar).pack(fill="x", pady=(2, 0))
+        _btn_ghost(self.cuerpo, "Reenviar email de verificación", self._reenviar, color=TEXTO2, borde="transparent",
+                   hover=CARD, height=30, font=_f(11)).pack(fill="x", pady=(6, 0))
+        _btn_ghost(self.cuerpo, "Olvidé mi contraseña", self._recuperar, color=TEXTO2, borde="transparent",
+                   hover=CARD, height=30, font=_f(11)).pack(fill="x", pady=(2, 0))
         self.bind("<Return>", lambda e: self._ingresar())
 
     def _vista_sin_suscripcion(self, estado):
@@ -352,84 +678,90 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         vencido = nucleo.tecnico_vencido()
         ctk.CTkLabel(
             self.cuerpo,
-            text=f"Hola {estado['nombre'] or estado['email']}",
-            font=("Segoe UI", 14, "bold"),
+            text=f"Hola, {estado['nombre'] or estado['email']}",
+            font=_f(15, "bold"),
             text_color=TEXTO,
             anchor="w",
-        ).pack(fill="x", pady=(6, 2))
+        ).pack(fill="x", pady=(6, 4))
 
         auto = nucleo.pago_automatico()
         inactiva = nucleo.cuenta_inactiva(estado.get("estado"))
         if inactiva:
-            msj = "Tu cuenta esta inactiva. Paga la licencia o contacta al creador para reactivarla."
+            msj = "Tu cuenta está inactiva. Pagá la licencia o contactá al creador para reactivarla."
         elif vencido:
-            msj = f"Tu licencia vencio el {vencido['vence']}. Podes renovarla pagando de nuevo."
+            msj = f"Tu licencia venció el {vencido['vence']}. Podés renovarla pagando de nuevo."
         else:
-            msj = "Tu cuenta esta registrada, pero todavia no tiene una licencia activa."
+            msj = "Tu cuenta está registrada, pero todavía no tiene una licencia activa."
+        alerta = vencido or inactiva
+        banner = ctk.CTkFrame(
+            self.cuerpo, fg_color="#2a1f0a" if alerta else CARD, corner_radius=10,
+            border_width=1, border_color="#5a3d0d" if alerta else BORDE,
+        )
+        banner.pack(fill="x", pady=(0, 8))
         ctk.CTkLabel(
-            self.cuerpo, text=msj, font=("Segoe UI", 12),
-            text_color=ROJO if (vencido or inactiva) else GRIS, justify="left", wraplength=440,
-        ).pack(fill="x", pady=(6, 2))
+            banner, text=msj, font=_f(11),
+            text_color=AMBAR_CLARO if alerta else TEXTO2, justify="left", wraplength=440, anchor="w",
+        ).pack(fill="x", padx=12, pady=10)
 
         ctk.CTkLabel(
             self.cuerpo, text=f"Licencia anual: {firebase_config.PRECIO_TEXTO}",
-            font=("Segoe UI", 15, "bold"), text_color=ACENTO, anchor="w",
-        ).pack(fill="x", pady=(10, 2))
+            font=_f(17, "bold"), text_color=ACENTO_CLARO, anchor="w",
+        ).pack(fill="x", pady=(2, 2))
         if auto:
             pasos = (
-                "1) Paga con el boton de abajo.\n"
+                "1) Pagá con el botón de abajo.\n"
                 "2) Cuando Mercado Pago confirme el pago, tu cuenta se activa sola.\n"
-                "3) No hace falta enviar tu email: la app detecta el pago automaticamente."
+                "3) No hace falta enviar tu email: la app detecta el pago automáticamente."
             )
         else:
             pasos = (
-                "1) Paga con el boton de abajo.\n"
-                "2) Envia tu email de cuenta al creador:\n"
+                "1) Pagá con el botón de abajo.\n"
+                "2) Enviá tu email de cuenta al creador:\n"
                 f"{firebase_config.CONTACTO_EMAIL}\n"
-                "3) Cuando te confirme, presiona 'Ya pague, verificar'."
+                "3) Cuando te confirme, presioná «Ya pagué, verificar»."
             )
         ctk.CTkLabel(
             self.cuerpo,
             text=pasos,
-            font=("Segoe UI", 12), text_color=GRIS, justify="left", wraplength=440,
-        ).pack(fill="x", pady=(2, 4))
+            font=_f(11), text_color=TEXTO2, justify="left", wraplength=440, anchor="w",
+        ).pack(fill="x", pady=(2, 6))
         ctk.CTkLabel(
-            self.cuerpo, text=estado["email"], font=("Segoe UI", 13, "bold"),
+            self.cuerpo, text=estado["email"], font=_f(12, "bold"),
             text_color=TEXTO, anchor="w",
         ).pack(fill="x")
         if not auto:
-            ctk.CTkButton(
-                self.cuerpo, text="Copiar mi email", height=28,
-                fg_color="transparent", text_color=GRIS, command=self._copiar_email,
-            ).pack(fill="x", pady=(2, 6))
-        ctk.CTkButton(
-            self.cuerpo, text="Pagar licencia (Mercado Pago)", height=38,
-            font=("Segoe UI", 14, "bold"), fg_color=ACENTO,
-            command=self._pagar,
-        ).pack(fill="x", pady=(2, 6))
-        ctk.CTkButton(
-            self.cuerpo, text="Pagar escaneando un QR (celular)", height=32,
-            fg_color="transparent", border_width=1, border_color=VERDE,
-            text_color=VERDE, command=self._pagar_qr,
+            _btn_ghost(
+                self.cuerpo, "Copiar mi email", self._copiar_email, icono="copy", color=TEXTO2,
+                borde="transparent", hover=CARD, height=28, font=_f(11),
+            ).pack(fill="x", pady=(2, 4))
+        _btn_primario(
+            self.cuerpo, "Pagar licencia (Mercado Pago)", self._pagar, icono="arrow", height=42,
+            font=_f(13, "bold"),
+        ).pack(fill="x", pady=(4, 6))
+        _btn_ghost(
+            self.cuerpo, "Pagar escaneando un QR (celular)", self._pagar_qr, icono="qr",
+            color=VERDE_CLARO, borde="#14532d", hover="#0b2a22", height=36, font=_f(12, "bold"),
         ).pack(fill="x", pady=(0, 6))
         if auto:
             ctk.CTkLabel(
                 self.cuerpo,
-                text="Buscando el pago automaticamente...",
-                font=("Segoe UI", 11), text_color=TEXTO3,
+                text="● Buscando el pago automáticamente...",
+                font=_f(10), text_color=TEXTO3,
             ).pack(fill="x", pady=(0, 2))
 
-        self.lbl_error = ctk.CTkLabel(self.cuerpo, text="", font=("Segoe UI", 12), text_color=ROJO, justify="left", wraplength=440)
-        self.lbl_error.pack(pady=(8, 0))
+        self.lbl_error = ctk.CTkLabel(self.cuerpo, text="", font=_f(11), text_color=ROJO_CLARO, justify="left", wraplength=440)
+        self.lbl_error.pack(pady=(6, 0))
 
         botones_fin = ctk.CTkFrame(self.cuerpo, fg_color="transparent")
         botones_fin.pack(fill="x", pady=(0, 4))
-        ctk.CTkButton(botones_fin, text=("Verificar ahora" if auto else "Ya pague, verificar"), height=30,
-                      fg_color="transparent", border_width=1, border_color=BORDE,
-                      text_color=TEXTO, command=self._verificar_pago).pack(side="left", expand=True, fill="x", padx=(0, 6))
-        ctk.CTkButton(botones_fin, text="Cerrar sesion", height=30,
-                      fg_color="transparent", border_width=1, border_color=BORDE,
-                      text_color=ROJO, command=self._cerrar).pack(side="left", expand=True, fill="x", padx=(6, 0))
+        _btn_ghost(
+            botones_fin, ("Verificar ahora" if auto else "Ya pagué, verificar"), self._verificar_pago,
+            icono="refresh", height=34, font=_f(11, "bold"),
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        _btn_ghost(
+            botones_fin, "Cerrar sesión", self._cerrar, icono="close", color="#fca5a5",
+            borde="#4c1d1d", hover="#2a1215", height=34, font=_f(11, "bold"),
+        ).pack(side="left", expand=True, fill="x", padx=(6, 0))
         self.bind("<Return>", lambda e: self._verificar_pago())
         if auto:
             self.after(1500, self._iniciar_poll)
@@ -448,7 +780,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
 
     def _elegir_logo(self):
         ruta = filedialog.askopenfilename(
-            title="Logo del tecnico",
+            title="Logo del técnico",
             filetypes=[("Imagen", "*.png *.jpg *.jpeg *.bmp *.webp *.gif *.ico"), ("Todos", "*.*")],
         )
         if ruta:
@@ -469,9 +801,9 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         self._renovar()
         self.master._actualizar_titulo()
         if perfil.get("vence"):
-            self.lbl_error.configure(text="Sesion iniciada. Tu suscripcion esta activa.")
+            self.lbl_error.configure(text="Sesión iniciada. Tu suscripción está activa.")
         else:
-            self.lbl_error.configure(text="Sesion iniciada. Paga la licencia para activar el modo tecnico.")
+            self.lbl_error.configure(text="Sesión iniciada. Pagá la licencia para activar el modo técnico.")
 
     def _registrar(self):
         email = self.ent_email.get().strip()
@@ -488,13 +820,13 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self._renovar()
             self.master._actualizar_titulo()
             self.lbl_error.configure(
-                text="Cuenta creada. Paga la licencia para desbloquear el modo tecnico.",
+                text="Cuenta creada. Pagá la licencia para desbloquear el modo técnico.",
                 text_color=VERDE,
             )
         else:
             self.lbl_error.configure(text="", text_color=VERDE)
             self.lbl_error.configure(
-                text="Cuenta creada. Te enviamos un email para verificar la cuenta. Confirmala y despues presiona Ingresar.",
+                text="Cuenta creada. Te enviamos un email para verificar la cuenta. Confirmala y después presioná Ingresar.",
                 text_color=VERDE,
             )
 
@@ -506,7 +838,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self.lbl_error.configure(text=str(e), text_color=ROJO)
             return
         self.lbl_error.configure(
-            text="Email de verificacion enviado. Revisa tu casilla (y el spam).", text_color=VERDE
+            text="Email de verificación enviado. Revisá tu casilla (y el spam).", text_color=VERDE
         )
 
     def _recuperar(self):
@@ -517,7 +849,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self.lbl_error.configure(text=str(e), text_color=ROJO)
             return
         self.lbl_error.configure(
-            text="Te enviamos un email para restablecer la contrasena. Revisa tu casilla y el spam.",
+            text="Te enviamos un email para restablecer la contraseña. Revisá tu casilla y el spam.",
             text_color=VERDE,
         )
 
@@ -538,7 +870,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         if nucleo.pago_automatico():
             self.lbl_error.configure(
                 text=(
-                    "Se abrio Mercado Pago. Cuando el pago se acredite, esta "
+                    "Se abrió Mercado Pago. Cuando el pago se acredite, esta "
                     "ventana se activa sola en unos segundos."
                 ),
                 text_color=VERDE,
@@ -548,9 +880,9 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             email = nucleo._estado_cuenta().get("email", "")
             self.lbl_error.configure(
                 text=(
-                    "Se abrio Mercado Pago. Despues de pagar, envia tu email "
-                    f"({email}) a {firebase_config.CONTACTO_EMAIL} y presiona "
-                    "'Ya pague, verificar'."
+                    "Se abrió Mercado Pago. Después de pagar, enviá tu email "
+                    f"({email}) a {firebase_config.CONTACTO_EMAIL} y presioná "
+                    "«Ya pagué, verificar»."
                 ),
                 text_color=VERDE,
             )
@@ -594,21 +926,25 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         dlg.resizable(False, False)
         dlg.transient(self)
         dlg.grab_set()
-        centrar_dialogo(dlg, self, 420, 620)
+        centrar_dialogo(dlg, self, 440, 660)
+        dlg.after(40, lambda: _titulo_oscuro(dlg))
 
+        _kicker(dlg, "Mercado Pago").pack(pady=(22, 4))
         ctk.CTkLabel(
-            dlg, text="Paga escaneando el QR",
-            font=("Segoe UI", 17, "bold"), text_color=TEXTO,
-        ).pack(pady=(18, 2))
+            dlg, text="Pagá escaneando el QR",
+            font=_f(19, "bold"), text_color=TEXTO,
+        ).pack()
         ctk.CTkLabel(
             dlg,
-            text="Escanea este codigo con la camara del celular\no desde la app de Mercado Pago.",
-            font=("Segoe UI", 12), text_color=GRIS, justify="center",
-        ).pack()
+            text="Escaneá este código con la cámara del celular\no desde la app de Mercado Pago.",
+            font=_f(11), text_color=TEXTO2, justify="center",
+        ).pack(pady=(4, 0))
 
-        lbl_qr = ctk.CTkLabel(dlg, image=foto, text="")
+        marco_qr = ctk.CTkFrame(dlg, fg_color="#ffffff", corner_radius=16)
+        marco_qr.pack(pady=14)
+        lbl_qr = ctk.CTkLabel(marco_qr, image=foto, text="")
         lbl_qr._imagen = foto
-        lbl_qr.pack(pady=12)
+        lbl_qr.pack(padx=12, pady=12)
 
         monto = ""
         try:
@@ -619,52 +955,47 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         ctk.CTkLabel(
             dlg,
             text=(f"Licencia anual: {monto}" if monto else f"Licencia anual: {firebase_config.PRECIO_TEXTO}"),
-            font=("Segoe UI", 14, "bold"), text_color=ACENTO,
+            font=_f(15, "bold"), text_color=ACENTO_CLARO,
         ).pack()
 
         if auto:
             nota = "Cuando el pago se acredite, la app se activa sola."
         else:
             nota = (
-                "Despues de pagar, envia tu email a "
-                f"{firebase_config.CONTACTO_EMAIL} y presiona 'Ya pague, verificar'."
+                "Después de pagar, enviá tu email a "
+                f"{firebase_config.CONTACTO_EMAIL} y presioná «Ya pagué, verificar»."
             )
         ctk.CTkLabel(
-            dlg, text=nota, font=("Segoe UI", 11), text_color=TEXTO3,
+            dlg, text=nota, font=_f(10), text_color=TEXTO3,
             wraplength=340, justify="center",
         ).pack(pady=(4, 2))
 
         ctk.CTkButton(
-            dlg, text="Ya pague, verificar", height=36,
-            font=("Segoe UI", 13, "bold"), fg_color=VERDE, hover_color="#16a34a",
+            dlg, text="Ya pagué, verificar", height=40, corner_radius=10,
+            font=_f(13, "bold"), fg_color=VERDE, hover_color=VERDE_OSCURO, text_color="#ffffff",
+            image=_icono("check", "#ffffff", 16), compound="left",
             command=lambda: (dlg.destroy(), self._verificar_pago()),
-        ).pack(fill="x", padx=40, pady=(12, 4))
+        ).pack(fill="x", padx=40, pady=(12, 6))
 
         def copiar_link():
             dlg.clipboard_clear()
             dlg.clipboard_append(url)
             dlg.update()
             self.lbl_error.configure(
-                text="Link copiado. Podes pasarlo al celular por WhatsApp.",
+                text="Link copiado. Podés pasarlo al celular por WhatsApp.",
                 text_color=VERDE,
             )
 
         fila_botones = ctk.CTkFrame(dlg, fg_color="transparent")
         fila_botones.pack(fill="x", padx=40, pady=(0, 4))
-        ctk.CTkButton(
-            fila_botones, text="Copiar link", height=30,
-            fg_color="transparent", border_width=1, border_color=BORDE,
-            text_color=TEXTO, command=copiar_link,
-        ).pack(side="left", expand=True, fill="x", padx=(0, 4))
-        ctk.CTkButton(
-            fila_botones, text="Abrir en esta PC", height=30,
-            fg_color="transparent", border_width=1, border_color=BORDE,
-            text_color=TEXTO, command=lambda: webbrowser.open(url),
-        ).pack(side="left", expand=True, fill="x", padx=(4, 0))
-        ctk.CTkButton(
-            dlg, text="Cerrar", height=30,
-            fg_color="transparent", text_color=GRIS, command=dlg.destroy,
-        ).pack(fill="x", padx=40, pady=(0, 14))
+        _btn_ghost(fila_botones, "Copiar link", copiar_link, icono="copy", height=34, font=_f(11)).pack(
+            side="left", expand=True, fill="x", padx=(0, 4)
+        )
+        _btn_ghost(fila_botones, "Abrir en esta PC", lambda: webbrowser.open(url), icono="arrow", height=34, font=_f(11)).pack(
+            side="left", expand=True, fill="x", padx=(4, 0)
+        )
+        _btn_ghost(dlg, "Cerrar", dlg.destroy, color=TEXTO2, borde="transparent", hover=CARD,
+                   height=30, font=_f(11)).pack(fill="x", padx=40, pady=(0, 14))
 
         self.lbl_error.configure(text="QR listo. Escanealo con la camara del celular.", text_color=VERDE)
         if auto:
@@ -682,21 +1013,21 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self._renovar()
             self.master._actualizar_titulo()
             vence = nucleo._estado_cuenta().get("vence")
-            texto = "Licencia activa" + (f" hasta {vence}" if vence else "") + ". Modo tecnico habilitado."
+            texto = "Licencia activa" + (f" hasta {vence}" if vence else "") + ". Modo técnico habilitado."
             self.lbl_error.configure(text=texto, text_color=VERDE)
         elif nucleo.pago_automatico():
             self.lbl_error.configure(
                 text=(
-                    "Todavia no vemos el pago. Espera unos segundos: la app lo "
-                    "detecta sola y activa el modo tecnico."
+                    "Todavía no vemos el pago. Esperá unos segundos: la app lo "
+                    "detecta sola y activa el modo técnico."
                 ),
                 text_color=TEXTO2,
             )
         else:
             self.lbl_error.configure(
                 text=(
-                    "Todavia no esta activada. Envia tu email al creador y volve a "
-                    "intentar cuando te confirme la activacion."
+                    "Todavía no está activada. Enviá tu email al creador y volvé a "
+                    "intentar cuando te confirme la activación."
                 ),
                 text_color=TEXTO2,
             )
@@ -774,15 +1105,15 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             if renovada:
                 texto = f"Pago acreditado. Licencia renovada hasta {vence_ahora}."
             else:
-                texto = "Pago acreditado. Modo tecnico habilitado automaticamente."
+                texto = "Pago acreditado. Modo técnico habilitado automáticamente."
             self.lbl_error.configure(text=texto, text_color=VERDE)
             return
         if self._poll_intentos >= 75:
             self._detener_poll()
             self.lbl_error.configure(
                 text=(
-                    "Todavia no vemos el pago. Si ya pagaste, espera un minuto y "
-                    "presiona 'Verificar ahora'."
+                    "Todavía no vemos el pago. Si ya pagaste, esperá un minuto y "
+                    "presioná «Verificar ahora»."
                 ),
                 text_color=TEXTO2,
             )
@@ -798,7 +1129,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
         wa = self.ent_wa.get().strip()
         logo = getattr(self, "_logo", "")
         if not nucleo.tecnico_licenciado():
-            self.lbl_error.configure(text="La cuenta ya no es valida.")
+            self.lbl_error.configure(text="La cuenta ya no es válida.")
             return
         try:
             nucleo.guardar_tecnico(logo=logo or "", whatsapp=wa)
@@ -806,7 +1137,7 @@ class DialogoModoTecnico(ctk.CTkToplevel):
             self.lbl_error.configure(text=str(e), text_color=ROJO)
             return
         self.lbl_error.configure(text="", text_color=VERDE)
-        self.lbl_error.configure(text="Marca guardada. Los proximos PDFs la incluyen.", text_color=VERDE)
+        self.lbl_error.configure(text="Marca guardada. Los próximos PDFs la incluyen.", text_color=VERDE)
         self.master._actualizar_titulo()
 
 
@@ -826,45 +1157,42 @@ class SelectorLista(ctk.CTkToplevel):
         self.resizable(False, False)
         self.transient(master)
         self.configure(fg_color=FONDO)
-        alto = min(500, max(240, 110 + len(opciones) * 46 + (48 if crear_cmd else 0)))
+        alto = min(520, max(250, 128 + len(opciones) * 46 + (48 if crear_cmd else 0)))
         ancho = 440
         centrar_dialogo(self, master, ancho, alto)
 
-        ctk.CTkLabel(self, text=titulo, font=("Segoe UI", 15, "bold"), text_color=TEXTO).pack(padx=20, pady=(18, 10), anchor="w")
+        cab = ctk.CTkFrame(self, fg_color="transparent")
+        cab.pack(fill="x", padx=20, pady=(18, 8))
+        _kicker(cab, "Servicios").pack(anchor="w")
+        ctk.CTkLabel(cab, text=titulo, font=_f(17, "bold"), text_color=TEXTO).pack(anchor="w", pady=(2, 0))
 
         self.cuerpo = ctk.CTkFrame(self, fg_color="transparent")
         self.cuerpo.pack(fill="both", expand=True, padx=16)
         self._poblar()
 
         if crear_cmd:
-            ctk.CTkButton(
-                self,
-                text="+ Nuevo servicio",
-                height=36,
-                corner_radius=10,
-                fg_color="transparent",
-                border_width=1,
-                border_color=BORDE,
-                text_color=TEXTO,
-                command=lambda: self._crear(crear_cmd),
+            _btn_ghost(
+                self, "Nuevo servicio", lambda: self._crear(crear_cmd), icono="pulse", height=36,
+                font=_f(12, "bold"),
             ).pack(fill="x", padx=16, pady=(10, 4))
 
-        ctk.CTkButton(
-            self, text="Cerrar", width=110, height=32, corner_radius=10, fg_color="transparent", border_width=1,
-            border_color=BORDE, text_color=TEXTO, command=self.destroy,
-        ).pack(pady=(4, 16))
+        _btn_ghost(
+            self, "Cerrar", self.destroy, color=TEXTO2, borde="transparent", hover=CARD,
+            width=110, height=32, font=_f(11),
+        ).pack(pady=(4, 14))
 
         self.lift()
         self.focus()
         self.after(150, self.grab_set)
+        self.after(40, lambda: _titulo_oscuro(self))
 
     def _poblar(self):
         for w in self.cuerpo.winfo_children():
             w.destroy()
         if not self.opciones:
-            ctk.CTkLabel(self.cuerpo, text=self.vacio, font=("Segoe UI", 13), text_color=TEXTO3, justify="left").pack(
-                anchor="w", padx=6, pady=(2, 8)
-            )
+            ctk.CTkLabel(
+                self.cuerpo, text=self.vacio, font=_f(12), text_color=TEXTO3, justify="left", wraplength=360, anchor="w"
+            ).pack(anchor="w", padx=6, pady=(2, 8))
         for texto, valor in self.opciones:
             es_activo = valor == self.activo
             if self.eliminar_cmd:
@@ -873,41 +1201,35 @@ class SelectorLista(ctk.CTkToplevel):
                 fila.pack(fill="x", pady=4)
                 btn = ctk.CTkButton(
                     fila,
-                    text=("\u2713 " if es_activo else "") + texto,
+                    text=("\u2713  " if es_activo else "") + texto,
                     anchor="w",
                     height=40,
                     corner_radius=10,
-                    font=("Segoe UI", 13, "bold" if es_activo else "normal"),
-                    fg_color="#1d4ed8" if es_activo else CARD,
-                    hover_color="#2563eb" if es_activo else BORDE,
+                    font=_f(12, "bold" if es_activo else "normal"),
+                    fg_color="#1d3a6e" if es_activo else CARD,
+                    hover_color="#254a86" if es_activo else CARD_2,
+                    border_width=1,
+                    border_color=ACENTO if es_activo else BORDE,
                     text_color="#ffffff" if es_activo else TEXTO,
                     command=lambda v=valor: self._elegir(v),
                 )
                 btn.grid(row=0, column=0, sticky="ew")
-                ctk.CTkButton(
-                    fila,
-                    text="\U0001F5D1",
-                    width=40,
-                    height=40,
-                    corner_radius=10,
-                    fg_color="transparent",
-                    border_width=1,
-                    border_color=BORDE,
-                    hover_color=CARD,
-                    text_color=ROJO,
-                    font=("Segoe UI Emoji", 13),
-                    command=lambda v=valor: self._eliminar(v),
+                _btn_ghost(
+                    fila, "", lambda v=valor: self._eliminar(v), icono="trash", color="#fca5a5",
+                    borde=BORDE, hover="#2a1215", width=40, height=40,
                 ).grid(row=0, column=1, padx=(6, 0))
             else:
                 btn = ctk.CTkButton(
                     self.cuerpo,
-                    text=("\u2713 " if es_activo else "") + texto,
+                    text=("\u2713  " if es_activo else "") + texto,
                     anchor="w",
                     height=40,
                     corner_radius=10,
-                    font=("Segoe UI", 13, "bold" if es_activo else "normal"),
-                    fg_color="#1d4ed8" if es_activo else CARD,
-                    hover_color="#2563eb" if es_activo else BORDE,
+                    font=_f(12, "bold" if es_activo else "normal"),
+                    fg_color="#1d3a6e" if es_activo else CARD,
+                    hover_color="#254a86" if es_activo else CARD_2,
+                    border_width=1,
+                    border_color=ACENTO if es_activo else BORDE,
                     text_color="#ffffff" if es_activo else TEXTO,
                     command=lambda v=valor: self._elegir(v),
                 )
@@ -921,8 +1243,8 @@ class SelectorLista(ctk.CTkToplevel):
     def _eliminar(self, valor):
         if not messagebox.askyesno(
             "Eliminar servicio",
-            f"Se eliminara PERMANENTEMENTE el servicio:\n\n{valor}\n\n"
-            "Incluye su historial de escaneos, revision fisica y reparaciones. Esta accion no se puede deshacer.\n\nEliminar?",
+            f"Se eliminará PERMANENTEMENTE el servicio:\n\n{valor}\n\n"
+            "Incluye su historial de escaneos, revisión física y reparaciones. Esta acción no se puede deshacer.\n\n¿Eliminar?",
         ):
             return
         if self.eliminar_cmd and self.eliminar_cmd(valor):
@@ -946,6 +1268,8 @@ class App(ctk.CTk):
         super().__init__()
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
+        _cargar_fuentes()
+        _detectar_fuentes()
 
         self.title(f"OptiChek v{nucleo.VERSION}")
         self._actualizar_titulo()
@@ -956,6 +1280,7 @@ class App(ctk.CTk):
         self.geometry("1080x760")
         self.minsize(980, 640)
         self.configure(fg_color=FONDO)
+        self.after(40, lambda: _titulo_oscuro(self))
 
         self.servicios = []
         self.servicio_activo = None
@@ -971,7 +1296,7 @@ class App(ctk.CTk):
 
     def _actualizar_titulo(self):
         lic = nucleo.tecnico_licenciado()
-        sufijo = f" · Tecnico: {lic['nombre']}" if lic else ""
+        sufijo = f" · Técnico: {lic['nombre']}" if lic else ""
         self.title(f"OptiChek v{nucleo.VERSION}{sufijo}")
         self._refrescar_permisos()
         if getattr(self, "pie_lat", None) is None:
@@ -979,12 +1304,16 @@ class App(ctk.CTk):
         for w in self.pie_lat.winfo_children():
             w.destroy()
         if lic:
-            ctk.CTkLabel(self.pie_lat, text="Tecnico", font=("Segoe UI", 10, "bold"), text_color=TEXTO3).pack(anchor="w")
-            ctk.CTkLabel(self.pie_lat, text=lic["nombre"], font=("Segoe UI", 12, "bold"), text_color=VERDE).pack(anchor="w")
+            fila = ctk.CTkFrame(self.pie_lat, fg_color="transparent")
+            fila.pack(fill="x")
+            ctk.CTkLabel(fila, text="●", font=_f(8), text_color=VERDE_CLARO).pack(side="left", padx=(0, 6))
+            ctk.CTkLabel(fila, text="MODO TÉCNICO", font=_fm(8), text_color=VERDE_CLARO).pack(side="left")
+            ctk.CTkLabel(self.pie_lat, text=lic["nombre"], font=_f(12, "bold"), text_color=TEXTO).pack(anchor="w", pady=(2, 0))
+            ctk.CTkLabel(self.pie_lat, text="Licencia activa", font=_f(10), text_color=TEXTO3).pack(anchor="w")
         else:
-            ctk.CTkLabel(self.pie_lat, text="Version gratuita", font=("Segoe UI", 11), text_color=TEXTO3).pack(anchor="w")
+            ctk.CTkLabel(self.pie_lat, text="VERSIÓN GRATUITA", font=_fm(8), text_color=TEXTO3).pack(anchor="w")
             ctk.CTkLabel(
-                self.pie_lat, text="Activa tu licencia desde\nModo tecnico", font=("Segoe UI", 11), text_color=TEXTO2, justify="left"
+                self.pie_lat, text="Activá tu licencia desde\nModo técnico", font=_f(10), text_color=TEXTO2, justify="left"
             ).pack(anchor="w", pady=(2, 0))
 
     def _refrescar_permisos(self):
@@ -1000,12 +1329,15 @@ class App(ctk.CTk):
                 w.pack_forget()
 
     def _construir(self):
-        barra_estado = ctk.CTkFrame(self, height=32, corner_radius=0, fg_color=PANEL)
+        barra_estado = ctk.CTkFrame(self, height=30, corner_radius=0, fg_color=BARRA)
         barra_estado.pack(fill="x", side="bottom")
         self.lbl_estado = ctk.CTkLabel(
-            barra_estado, text="Listo.", font=("Segoe UI", 12), text_color=TEXTO2, anchor="w"
+            barra_estado, text="Listo.", font=_f(10), text_color=TEXTO2, anchor="w"
         )
-        self.lbl_estado.pack(side="left", padx=16, pady=4)
+        self.lbl_estado.pack(side="left", padx=(26, 16), pady=5)
+        ctk.CTkLabel(
+            barra_estado, text=f"OptiChek v{nucleo.VERSION}", font=_fm(8), text_color=TEXTO3, anchor="e"
+        ).pack(side="right", padx=18, pady=5)
 
         medio = ctk.CTkFrame(self, fg_color="transparent")
         medio.pack(fill="both", expand=True)
@@ -1013,276 +1345,303 @@ class App(ctk.CTk):
         medio.grid_columnconfigure(1, weight=1)
         medio.grid_rowconfigure(0, weight=1)
 
-        barra_lat = ctk.CTkFrame(medio, width=220, corner_radius=0, fg_color=PANEL)
+        barra_lat = ctk.CTkFrame(medio, width=248, corner_radius=0, fg_color=BARRA)
         barra_lat.grid(row=0, column=0, sticky="nsew")
         barra_lat.grid_propagate(False)
+        ctk.CTkFrame(barra_lat, width=1, corner_radius=0, fg_color="#162033").pack(side="right", fill="y")
 
         marca = ctk.CTkFrame(barra_lat, fg_color="transparent")
-        marca.pack(fill="x", padx=20, pady=(24, 18))
-        ctk.CTkLabel(marca, text="OptiChek", font=("Segoe UI", 26, "bold"), text_color=TEXTO).pack(anchor="w")
+        marca.pack(fill="x", padx=16, pady=(18, 16))
+        fila_marca = ctk.CTkFrame(marca, fg_color="transparent")
+        fila_marca.pack(fill="x")
+        logo = _logo(38)
+        if logo is not None:
+            ctk.CTkLabel(fila_marca, image=logo, text="").pack(side="left", padx=(0, 10))
+        textos_marca = ctk.CTkFrame(fila_marca, fg_color="transparent")
+        textos_marca.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(textos_marca, text="OptiChek", font=_f(19, "bold"), text_color=TEXTO).pack(anchor="w")
         ctk.CTkLabel(
-            marca, text=f"Diagnostico tecnico v{nucleo.VERSION}", font=("Segoe UI", 11), text_color=TEXTO3
-        ).pack(anchor="w")
+            textos_marca, text=f"DIAGNÓSTICO TÉCNICO · V{nucleo.VERSION}", font=_fm(7, "normal"), text_color=TEXTO3
+        ).pack(anchor="w", pady=(1, 0))
 
         sec_srv = ctk.CTkFrame(barra_lat, fg_color="transparent")
-        sec_srv.pack(fill="x", padx=14, pady=(4, 12))
-        ctk.CTkLabel(sec_srv, text="SERVICIO ACTIVO", font=("Segoe UI", 11, "bold"), text_color=TEXTO3).pack(
-            anchor="w", padx=4, pady=(0, 6)
-        )
+        sec_srv.pack(fill="x", padx=14, pady=(2, 12))
+        _kicker(sec_srv, "Servicio activo", color=TEXTO3, tam=8).pack(anchor="w", padx=4, pady=(0, 6))
         self.btn_servicio = ctk.CTkButton(
             sec_srv,
             text="-- Sin servicios --",
-            height=38,
+            height=42,
             corner_radius=10,
             anchor="w",
-            font=("Segoe UI", 12, "bold"),
-            fg_color=CARD,
-            hover_color=ACENTO,
-            text_color=TEXTO,
+            font=_fm(10),
+            fg_color="#172134",
+            hover_color="#1d2a40",
+            border_width=1,
+            border_color="#2b3a52",
+            text_color=ACENTO_CLARO,
+            image=_icono("user", ACENTO_CLARO, 16),
+            compound="left",
+            border_spacing=8,
             command=self._abrir_selector_servicio,
         )
         self.btn_servicio.pack(fill="x")
-        self.lbl_info_servicio = ctk.CTkLabel(sec_srv, text="", font=("Segoe UI", 11), text_color=TEXTO3)
+        self.lbl_info_servicio = ctk.CTkLabel(
+            sec_srv, text="", font=_f(10), text_color=TEXTO3, anchor="w", justify="left", wraplength=192
+        )
         self.lbl_info_servicio.pack(anchor="w", padx=4, pady=(6, 0))
-        ctk.CTkButton(
-            sec_srv,
-            text="+ Nuevo servicio",
-            height=34,
-            corner_radius=10,
-            fg_color="transparent",
-            border_width=1,
-            border_color=BORDE,
-            text_color=TEXTO,
-            hover_color=CARD,
-            font=("Segoe UI", 12),
-            command=self._dialogo_nuevo_servicio,
-        ).pack(fill="x", pady=(10, 0))
+        _btn_ghost(
+            sec_srv, "Nuevo servicio", self._dialogo_nuevo_servicio, icono="pulse", color=TEXTO,
+            height=34, font=_f(11, "bold"),
+        ).pack(fill="x", pady=(8, 0))
 
         sec_acc = ctk.CTkFrame(barra_lat, fg_color="transparent")
-        sec_acc.pack(fill="x", padx=14, pady=(4, 0))
-        ctk.CTkLabel(sec_acc, text="ACCIONES", font=("Segoe UI", 11, "bold"), text_color=TEXTO3).pack(
-            anchor="w", padx=4, pady=(0, 6)
-        )
+        sec_acc.pack(fill="x", padx=14, pady=(2, 0))
+        _kicker(sec_acc, "Acciones", color=TEXTO3, tam=8).pack(anchor="w", padx=4, pady=(0, 6))
         self.btn_escanear = ctk.CTkButton(
             sec_acc,
             text="Iniciar escaneo",
-            height=40,
-            corner_radius=10,
-            font=("Segoe UI", 13, "bold"),
-            fg_color=ACENTO,
-            hover_color="#1d4ed8",
+            height=42,
+            corner_radius=12,
+            font=_f(12, "bold"),
+            fg_color=ACENTO_FUERTE,
+            hover_color=ACENTO_HOVER,
+            border_width=1,
+            border_color="#4f8df8",
             text_color="#ffffff",
+            image=_icono("pulse", "#ffffff", 17),
+            compound="left",
             command=self.iniciar_escaneo,
         )
         self.btn_escanear.pack(fill="x")
-        ctk.CTkButton(
-            sec_acc,
-            text="Modo tecnico",
-            height=34,
-            corner_radius=10,
-            fg_color="transparent",
-            border_width=1,
-            border_color=BORDE,
-            text_color=TEXTO,
-            hover_color=CARD,
-            font=("Segoe UI", 12),
-            command=self._abrir_modo_tecnico,
-        ).pack(fill="x", pady=(10, 0))
-        ctk.CTkButton(
-            sec_acc,
-            text="Abrir Descargas",
-            height=34,
-            corner_radius=10,
-            fg_color="transparent",
-            border_width=1,
-            border_color=BORDE,
-            text_color=TEXTO,
-            hover_color=CARD,
-            font=("Segoe UI", 12),
-            command=self.abrir_descargas,
-        ).pack(fill="x", pady=(8, 0))
-        ctk.CTkButton(
-            sec_acc,
-            text="Limpieza de temporales",
-            height=34,
-            corner_radius=10,
-            fg_color="transparent",
-            border_width=1,
-            border_color=AMBAR,
-            text_color=AMBAR,
-            hover_color=CARD,
-            font=("Segoe UI", 12),
-            command=self._iniciar_limpieza,
-        ).pack(fill="x", pady=(8, 0))
-        self.btn_revision_fisica = ctk.CTkButton(
-            sec_acc,
-            text="Revision fisica",
-            height=34,
-            corner_radius=10,
-            fg_color="transparent",
-            border_width=1,
-            border_color=BORDE,
-            text_color=TEXTO,
-            hover_color=CARD,
-            font=("Segoe UI", 12),
-            command=self._abrir_revision_fisica,
+        _btn_nav(sec_acc, "Modo técnico", self._abrir_modo_tecnico, icono="shield", height=34, font=_f(11)).pack(
+            fill="x", pady=(8, 0)
         )
-        self.btn_revision_fisica._pack_args = dict(fill="x", pady=(8, 0))
+        _btn_nav(sec_acc, "Abrir Descargas", self.abrir_descargas, icono="folder", height=34, font=_f(11)).pack(
+            fill="x", pady=(2, 0)
+        )
+        _btn_nav(sec_acc, "Limpieza de temporales", self._iniciar_limpieza, icono="trash",
+                 color=AMBAR_CLARO, height=34, font=_f(11)).pack(fill="x", pady=(2, 0))
+        self.btn_revision_fisica = _btn_nav(
+            sec_acc, "Revisión física", self._abrir_revision_fisica, icono="clipboard", height=34, font=_f(11)
+        )
+        self.btn_revision_fisica._pack_args = dict(fill="x", pady=(2, 0))
         self.btn_revision_fisica.pack(**self.btn_revision_fisica._pack_args)
-        self.lbl_reparacion = ctk.CTkLabel(sec_acc, text="REPARACION", font=("Segoe UI", 11, "bold"), text_color=TEXTO3)
-        self.lbl_reparacion._pack_args = dict(anchor="w", pady=(14, 0))
+        self.lbl_reparacion = _kicker(sec_acc, "Reparación", color=TEXTO3, tam=8)
+        self.lbl_reparacion._pack_args = dict(anchor="w", padx=4, pady=(12, 4))
         self.lbl_reparacion.pack(**self.lbl_reparacion._pack_args)
         self.btns_reparacion = []
-        for texto, accion, color in (
-            ("SFC (integridad)", "sfc", TEXTO2),
-            ("DISM (imagen del sistema)", "dism", TEXTO2),
-            ("Reset de red", "red", TEXTO2),
+        for texto, accion, icono in (
+            ("SFC (integridad)", "sfc", "shield"),
+            ("DISM (imagen del sistema)", "dism", "wrench"),
+            ("Reset de red", "red", "network"),
         ):
-            btn_rep = ctk.CTkButton(
-                sec_acc,
-                text=texto,
-                height=30,
-                corner_radius=10,
-                fg_color="transparent",
-                border_width=1,
-                border_color=BORDE,
-                text_color=color,
-                hover_color=CARD,
-                font=("Segoe UI", 11),
-                command=lambda a=accion, t=texto: self._reparar(a, t),
+            btn_rep = _btn_nav(
+                sec_acc, texto, lambda a=accion, t=texto: self._reparar(a, t), icono=icono,
+                color=TEXTO2, height=30, font=_f(10),
             )
-            btn_rep._pack_args = dict(fill="x", pady=(6, 0))
+            btn_rep._pack_args = dict(fill="x", pady=(2, 0))
             btn_rep.pack(**btn_rep._pack_args)
             self.btns_reparacion.append(btn_rep)
         self._refrescar_permisos()
 
         lic = nucleo.tecnico_licenciado()
-        self.pie_lat = ctk.CTkFrame(barra_lat, fg_color="transparent")
-        self.pie_lat.pack(side="bottom", fill="x", padx=20, pady=(0, 16))
+        self.pie_lat = ctk.CTkFrame(barra_lat, fg_color=CARD, corner_radius=12, border_width=1, border_color=BORDE)
+        self.pie_lat.pack(side="bottom", fill="x", padx=14, pady=(8, 12))
         if lic:
-            ctk.CTkLabel(self.pie_lat, text="Tecnico", font=("Segoe UI", 10, "bold"), text_color=TEXTO3).pack(anchor="w")
-            ctk.CTkLabel(self.pie_lat, text=lic["nombre"], font=("Segoe UI", 12, "bold"), text_color=VERDE).pack(anchor="w")
+            fila = ctk.CTkFrame(self.pie_lat, fg_color="transparent")
+            fila.pack(fill="x", padx=12, pady=(10, 0))
+            ctk.CTkLabel(fila, text="●", font=_f(8), text_color=VERDE_CLARO).pack(side="left", padx=(0, 6))
+            ctk.CTkLabel(fila, text="MODO TÉCNICO", font=_fm(8), text_color=VERDE_CLARO).pack(side="left")
+            ctk.CTkLabel(self.pie_lat, text=lic["nombre"], font=_f(12, "bold"), text_color=TEXTO).pack(
+                anchor="w", padx=12, pady=(2, 0)
+            )
+            ctk.CTkLabel(self.pie_lat, text="Licencia activa", font=_f(10), text_color=TEXTO3).pack(
+                anchor="w", padx=12, pady=(0, 10)
+            )
         else:
-            ctk.CTkLabel(self.pie_lat, text="Version gratuita", font=("Segoe UI", 11), text_color=TEXTO3).pack(anchor="w")
+            ctk.CTkLabel(self.pie_lat, text="VERSIÓN GRATUITA", font=_fm(8), text_color=TEXTO3).pack(
+                anchor="w", padx=12, pady=(10, 0)
+            )
             ctk.CTkLabel(
-                self.pie_lat, text="Activa tu licencia desde\nModo tecnico", font=("Segoe UI", 11), text_color=TEXTO2, justify="left"
-            ).pack(anchor="w", pady=(2, 0))
+                self.pie_lat, text="Activá tu licencia desde\nModo técnico", font=_f(10), text_color=TEXTO2, justify="left"
+            ).pack(anchor="w", padx=12, pady=(3, 10))
 
-        principal = ctk.CTkFrame(medio, fg_color=FONDO)
+        principal = ctk.CTkFrame(medio, fg_color=PANEL)
         principal.grid(row=0, column=1, sticky="nsew")
 
-        self.lbl_aviso = ctk.CTkLabel(
-            principal, text="", font=("Segoe UI", 12, "bold"), text_color=AMBAR, anchor="w", justify="left", wraplength=780
+        top = ctk.CTkFrame(principal, fg_color="transparent")
+        top.pack(fill="x", padx=24, pady=(16, 2))
+        tit = ctk.CTkFrame(top, fg_color="transparent")
+        tit.pack(side="left")
+        fila_kicker = ctk.CTkFrame(tit, fg_color="transparent")
+        fila_kicker.pack(anchor="w")
+        ctk.CTkLabel(fila_kicker, text="●", font=_f(7), text_color=VERDE).pack(side="left", padx=(0, 6))
+        _kicker(fila_kicker, "Panel de servicio").pack(side="left")
+        ctk.CTkLabel(tit, text="Diagnóstico del equipo", font=_f(20, "bold"), text_color=TEXTO).pack(
+            anchor="w", pady=(1, 0)
         )
-        self.lbl_aviso.pack(fill="x", padx=24, pady=(14, 0))
+        self.chip_estado = ctk.CTkFrame(
+            top, fg_color="#0b2a22", corner_radius=14, border_width=1, border_color="#14532d"
+        )
+        self.chip_estado.pack(side="right", anchor="n", pady=(6, 0))
+        self.lbl_chip_dot = ctk.CTkLabel(self.chip_estado, text="●", font=_f(8), text_color=VERDE_CLARO)
+        self.lbl_chip_dot.pack(side="left", padx=(10, 5), pady=4)
+        self.lbl_chip = ctk.CTkLabel(self.chip_estado, text="Listo", font=_f(10, "bold"), text_color=VERDE_CLARO)
+        self.lbl_chip.pack(side="left", padx=(0, 10), pady=4)
+
+        self.lbl_aviso = ctk.CTkLabel(
+            principal, text="", font=_f(11, "bold"), text_color=AMBAR_CLARO, anchor="w", justify="left", wraplength=740
+        )
+        self.lbl_aviso.pack(fill="x", padx=24, pady=(2, 0))
 
         cuerpo = ctk.CTkFrame(principal, fg_color="transparent")
-        cuerpo.pack(fill="both", expand=True, padx=24, pady=(12, 0))
+        cuerpo.pack(fill="both", expand=True, padx=24, pady=(10, 0))
         cuerpo.grid_columnconfigure(0, weight=0)
         cuerpo.grid_columnconfigure(1, weight=1)
         cuerpo.grid_rowconfigure(0, weight=1)
 
-        card_scan = ctk.CTkFrame(cuerpo, width=330, corner_radius=14, fg_color=CARD)
+        card_scan = ctk.CTkFrame(cuerpo, width=328, corner_radius=18, fg_color=CARD, border_width=1, border_color=BORDE)
         card_scan.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
         card_scan.grid_propagate(False)
 
-        ctk.CTkLabel(card_scan, text="NUEVO ESCANEO", font=("Segoe UI", 14, "bold"), text_color=ACENTO).pack(
-            anchor="w", padx=22, pady=(20, 4)
-        )
+        cab_scan = ctk.CTkFrame(card_scan, fg_color="transparent")
+        cab_scan.pack(fill="x", padx=20, pady=(18, 0))
         ctk.CTkLabel(
-            card_scan,
-            text="Hardware, discos y SMART, RAM, CPU,\nprogramas de inicio, temperaturas y\nbateria del equipo.\n\nGenera el PDF directamente en Descargas.",
-            font=("Segoe UI", 12),
-            text_color=TEXTO2,
-            justify="left",
-            anchor="w",
-        ).pack(anchor="w", padx=22)
-
-        ctk.CTkLabel(card_scan, text="Nombre del escaneo (opcional)", font=("Segoe UI", 12, "bold"), text_color=TEXTO).pack(
-            fill="x", padx=22, pady=(16, 4)
+            cab_scan, text="NUEVO ESCANEO", font=_fm(8), text_color=ACENTO_CLARO, anchor="w",
+            image=_icono("pulse", ACENTO_CLARO, 13), compound="left",
+        ).pack(anchor="w")
+        ctk.CTkLabel(cab_scan, text="Escaneo completo", font=_f(17, "bold"), text_color=TEXTO, anchor="w").pack(
+            anchor="w", pady=(3, 0)
         )
-        self.ent_nombre = ctk.CTkEntry(
-            card_scan, height=36, corner_radius=10, fg_color=FONDO, border_color=BORDE,
-            placeholder_text="Ej: Limpieza inicial",
-        )
-        self.ent_nombre.pack(fill="x", padx=22)
 
-        self.barra = ctk.CTkProgressBar(card_scan, height=8, progress_color=ACENTO)
+        for linea in (
+            "Hardware, discos y SMART",
+            "RAM, CPU y temperaturas",
+            "Programas de inicio",
+            "Batería del equipo",
+        ):
+            ctk.CTkLabel(
+                card_scan, text=linea, font=_f(11), text_color=TEXTO2, anchor="w", justify="left",
+                image=_icono("check", VERDE_CLARO, 13), compound="left",
+            ).pack(anchor="w", padx=20, pady=2)
+
+        ctk.CTkLabel(
+            card_scan, text="El PDF se genera directamente en Descargas.", font=_f(10), text_color=TEXTO3, anchor="w"
+        ).pack(anchor="w", padx=20, pady=(4, 0))
+
+        ctk.CTkLabel(
+            card_scan, text="Nombre del escaneo (opcional)", font=_f(10, "bold"), text_color="#cbd5e1", anchor="w"
+        ).pack(fill="x", padx=20, pady=(12, 4))
+        self.ent_nombre = _entrada(card_scan, "Ej: Limpieza inicial", height=36)
+        self.ent_nombre.pack(fill="x", padx=20)
+
+        self.barra = ctk.CTkProgressBar(
+            card_scan, height=6, corner_radius=3, fg_color="#16233a", progress_color=ACENTO
+        )
         self.barra.set(0)
-        self.barra.pack(fill="x", padx=22, pady=(18, 0))
+        self.barra.pack(fill="x", padx=20, pady=(14, 0))
 
         self.lbl_progreso = ctk.CTkLabel(
-            card_scan, text="", font=("Segoe UI", 12), text_color=TEXTO2, wraplength=286, justify="left"
+            card_scan, text="", font=_fm(9, "normal"), text_color=TEXTO2, wraplength=284, justify="left", anchor="w"
         )
-        self.lbl_progreso.pack(anchor="w", padx=22, pady=(8, 20))
+        self.lbl_progreso.pack(anchor="w", fill="x", padx=20, pady=(8, 14))
 
-        card_hist = ctk.CTkFrame(cuerpo, corner_radius=14, fg_color=CARD)
+        card_hist = ctk.CTkFrame(cuerpo, corner_radius=18, fg_color=CARD, border_width=1, border_color=BORDE)
         card_hist.grid(row=0, column=1, sticky="nsew")
 
         cab_hist = ctk.CTkFrame(card_hist, fg_color="transparent")
-        cab_hist.pack(fill="x", padx=22, pady=(18, 6))
-        ctk.CTkLabel(cab_hist, text="HISTORIAL DEL SERVICIO", font=("Segoe UI", 14, "bold"), text_color=ACENTO).pack(side="left")
-        self.lbl_cantidad = ctk.CTkLabel(cab_hist, text="0 escaneos", font=("Segoe UI", 12), text_color=TEXTO2)
-        self.lbl_cantidad.pack(side="right")
+        cab_hist.pack(fill="x", padx=20, pady=(16, 8))
+        izq_hist = ctk.CTkFrame(cab_hist, fg_color="transparent")
+        izq_hist.pack(side="left")
+        _kicker(izq_hist, "Historial del servicio").pack(anchor="w")
+        ctk.CTkLabel(izq_hist, text="Escaneos del equipo", font=_f(15, "bold"), text_color=TEXTO).pack(
+            anchor="w", pady=(1, 0)
+        )
+        self.lbl_cantidad = ctk.CTkLabel(
+            cab_hist, text="0 escaneos", font=_f(10, "bold"), text_color=TEXTO2,
+            fg_color=CAMPO, corner_radius=11, padx=10, pady=4, border_width=1, border_color=BORDE,
+        )
+        self.lbl_cantidad.pack(side="right", anchor="n", pady=(6, 0))
 
-        self.frame_lista = ctk.CTkScrollableFrame(card_hist, fg_color="transparent")
-        self.frame_lista.pack(fill="both", expand=True, padx=14, pady=(0, 16))
+        self.frame_lista = ctk.CTkScrollableFrame(
+            card_hist, fg_color="transparent",
+            scrollbar_fg_color="transparent", scrollbar_button_color="#1c2b44",
+            scrollbar_button_hover_color=BORDE_FUERTE,
+        )
+        self.frame_lista.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
-        card_comp = ctk.CTkFrame(principal, corner_radius=14, fg_color=CARD)
-        card_comp.pack(fill="x", padx=24, pady=(14, 18))
+        card_comp = ctk.CTkFrame(principal, corner_radius=18, fg_color=CARD, border_width=1, border_color=BORDE)
+        card_comp.pack(fill="x", padx=24, pady=(12, 16))
 
         zona = ctk.CTkFrame(card_comp, fg_color="transparent")
-        zona.pack(pady=(14, 12), padx=22)
+        zona.pack(fill="x", padx=18, pady=(14, 14))
+        zona.grid_columnconfigure(1, weight=1, uniform="sel")
+        zona.grid_columnconfigure(3, weight=1, uniform="sel")
 
-        ctk.CTkLabel(zona, text="COMPARAR ESCANEOS DE ESTE SERVICIO", font=("Segoe UI", 14, "bold"), text_color=ACENTO).grid(
-            row=0, column=0, columnspan=5, sticky="w", pady=(0, 10)
+        ctk.CTkLabel(
+            zona, text="COMPARAR ESCANEOS", font=_fm(8), text_color=ACENTO_CLARO, anchor="w",
+            image=_icono("compare", ACENTO_CLARO, 13), compound="left",
+        ).grid(row=0, column=0, columnspan=5, sticky="w", pady=(0, 9))
+
+        ctk.CTkLabel(zona, text="Antes", font=_f(10, "bold"), text_color=TEXTO2).grid(
+            row=1, column=0, padx=(0, 8), sticky="w"
         )
-
-        ctk.CTkLabel(zona, text="Comparar", font=("Segoe UI", 13), text_color=TEXTO2).grid(row=1, column=0, padx=(0, 8))
         self.btn_sel_a = ctk.CTkButton(
             zona,
             text="-- elegir escaneo --",
-            width=250,
-            height=34,
+            width=150,
+            height=36,
             corner_radius=10,
             anchor="w",
-            font=("Segoe UI", 12),
-            fg_color="transparent",
+            border_spacing=8,
+            font=_f(11),
+            fg_color=CAMPO,
             border_width=1,
             border_color=BORDE,
-            hover_color=BORDE,
+            hover_color="#16233a",
             text_color=TEXTO,
+            image=_icono("chevron", TEXTO3, 13),
+            compound="left",
             command=self._elegir_escaneo_a,
         )
-        self.btn_sel_a.grid(row=1, column=1, padx=(0, 8))
+        self.btn_sel_a.grid(row=1, column=1, sticky="ew", padx=(0, 8))
 
-        ctk.CTkLabel(zona, text="con", font=("Segoe UI", 13), text_color=TEXTO2).grid(row=1, column=2, padx=(0, 8))
+        ctk.CTkLabel(zona, text="Después", font=_f(10, "bold"), text_color=TEXTO2).grid(
+            row=1, column=2, padx=(0, 8), sticky="w"
+        )
         self.btn_sel_b = ctk.CTkButton(
             zona,
             text="-- elegir escaneo --",
-            width=250,
-            height=34,
+            width=150,
+            height=36,
             corner_radius=10,
             anchor="w",
-            font=("Segoe UI", 12),
-            fg_color="transparent",
+            border_spacing=8,
+            font=_f(11),
+            fg_color=CAMPO,
             border_width=1,
             border_color=BORDE,
-            hover_color=BORDE,
+            hover_color="#16233a",
             text_color=TEXTO,
+            image=_icono("chevron", TEXTO3, 13),
+            compound="left",
             command=self._elegir_escaneo_b,
         )
-        self.btn_sel_b.grid(row=1, column=3, padx=(0, 16))
+        self.btn_sel_b.grid(row=1, column=3, sticky="ew", padx=(0, 12))
 
         self.btn_comparar = ctk.CTkButton(
             zona,
             text="Generar PDF de diferencias",
-            height=38,
-            corner_radius=10,
-            font=("Segoe UI", 13, "bold"),
-            fg_color=ACENTO,
-            hover_color="#1d4ed8",
+            height=36,
+            corner_radius=12,
+            border_width=1,
+            border_color="#4f8df8",
+            font=_f(11, "bold"),
+            fg_color=ACENTO_FUERTE,
+            hover_color=ACENTO_HOVER,
             text_color="#ffffff",
+            image=_icono("report", "#ffffff", 15),
+            compound="left",
             command=self.comparar,
         )
         self.btn_comparar.grid(row=1, column=4)
@@ -1317,7 +1676,7 @@ class App(ctk.CTk):
             "Elegir servicio",
             [(f"{s['Id']}  ·  {s['Cliente']}", s["Id"]) for s in self.servicios],
             activo=self.servicio_activo,
-            vacio="Todavia no hay servicios creados.",
+            vacio="Todavía no hay servicios creados.",
             crear_cmd=self._dialogo_nuevo_servicio,
             eliminar_cmd=self._eliminar_servicio_selector,
             obtener_opciones=lambda: [(f"{s['Id']}  ·  {s['Cliente']}", s["Id"]) for s in nucleo.listar_servicios()],
@@ -1328,13 +1687,20 @@ class App(ctk.CTk):
     def _activar_servicio(self, sid, guardar=True):
         self.servicio_activo = sid
         meta = nucleo.cargar_servicio(sid) or {}
-        etiqueta = f"{sid}  ·  {meta.get('Cliente', '')}"
-        self.btn_servicio.configure(text=etiqueta, state="normal")
+        self.btn_servicio.configure(text=sid, state="normal")
 
-        tec = meta.get("Tecnico", "")
+        cliente = (meta.get("Cliente") or "").strip()
+        tec = (meta.get("Tecnico") or "").strip()
         creado = meta.get("Creado", "")
-        extra = f" | Tecnico: {tec}" if tec else ""
-        self.lbl_info_servicio.configure(text=f"Creado: {creado}{extra}")
+        lineas = []
+        if cliente:
+            lineas.append(cliente)
+        detalle = f"Creado: {creado}" if creado else ""
+        if tec:
+            detalle += ("  ·  " if detalle else "") + f"Téc: {tec}"
+        if detalle:
+            lineas.append(detalle)
+        self.lbl_info_servicio.configure(text="\n".join(lineas))
 
         if guardar:
             cfg = nucleo.leer_config()
@@ -1391,6 +1757,19 @@ class App(ctk.CTk):
             estado_acciones = "disabled" if self.ocupado else "normal"
             self.btn_escanear.configure(state=estado_acciones)
             self.btn_comparar.configure(state="normal" if puede else "disabled")
+            chip = getattr(self, "chip_estado", None)
+            if chip is not None:
+                try:
+                    if self.ocupado:
+                        chip.configure(fg_color="#2a1f0a", border_color="#5a3d0d")
+                        self.lbl_chip_dot.configure(text_color=AMBAR_CLARO)
+                        self.lbl_chip.configure(text="Trabajando...", text_color=AMBAR_CLARO)
+                    else:
+                        chip.configure(fg_color="#0b2a22", border_color="#14532d")
+                        self.lbl_chip_dot.configure(text_color=VERDE_CLARO)
+                        self.lbl_chip.configure(text="Listo", text_color=VERDE_CLARO)
+                except Exception:
+                    pass
 
         self._ui(upd)
 
@@ -1451,22 +1830,25 @@ class App(ctk.CTk):
             self.historial = nucleo.cargar_historial(self.servicio_activo)
             self.comparaciones = nucleo.cargar_comparaciones(self.servicio_activo)
 
-        conteo = f"{len(self.historial)} escaneo(s)"
-        if self.comparaciones:
-            conteo += f" · {len(self.comparaciones)} comparacion(es)"
+        n_esc = len(self.historial)
+        n_cmp = len(self.comparaciones)
+        conteo = f"{n_esc} escaneo" + ("" if n_esc == 1 else "s")
+        if n_cmp:
+            conteo += f" · {n_cmp} comparación" + ("" if n_cmp == 1 else "es")
         self.lbl_cantidad.configure(text=conteo)
 
         if not self.historial:
-            mensaje = "Sin servicio activo." if not self.servicio_activo else (
-                "Este servicio aun no tiene escaneos.\nRealiza el primero para comenzar el historial."
-            )
-            ctk.CTkLabel(
-                self.frame_lista,
-                text=mensaje,
-                font=("Segoe UI", 14),
-                text_color=GRIS,
-                justify="center",
-            ).pack(pady=40)
+            vacio = ctk.CTkFrame(self.frame_lista, fg_color="transparent")
+            vacio.pack(fill="x", pady=44)
+            ctk.CTkLabel(vacio, text="", image=_icono("pulse", TEXTO3, 26)).pack()
+            if not self.servicio_activo:
+                titulo_vacio = "Sin servicio activo"
+                texto_vacio = "Creá o elegí un servicio para empezar."
+            else:
+                titulo_vacio = "Todavía no hay escaneos"
+                texto_vacio = "Iniciá el primero para comenzar el historial\ndel servicio."
+            ctk.CTkLabel(vacio, text=titulo_vacio, font=_f(13, "bold"), text_color=TEXTO2).pack(pady=(8, 2))
+            ctk.CTkLabel(vacio, text=texto_vacio, font=_f(11), text_color=TEXTO3, justify="center").pack()
             self._filas_comparaciones()
             self.lbl_aviso.configure(text="")
             self.sel_a = None
@@ -1490,7 +1872,7 @@ class App(ctk.CTk):
 
         if len(self.historial) == 1:
             self.lbl_aviso.configure(
-                text=f"Solo existe el escaneo {etiquetas[0]}. Realiza otro escaneo para habilitar la comparacion."
+                text=f"Solo existe el escaneo {etiquetas[0]}. Realizá otro escaneo para habilitar la comparación."
             )
             self.sel_a = None
             self.sel_b = None
@@ -1512,83 +1894,55 @@ class App(ctk.CTk):
             self.btn_comparar.configure(state="disabled")
 
     def _fila_historial(self, item):
-        fila = ctk.CTkFrame(self.frame_lista, corner_radius=10, fg_color=FONDO)
+        fila = ctk.CTkFrame(
+            self.frame_lista, corner_radius=12, fg_color="#0f1827", border_width=1, border_color="#1b2940"
+        )
         fila.pack(fill="x", pady=4, padx=2)
 
         info = ctk.CTkFrame(fila, fg_color="transparent")
-        info.pack(side="left", fill="x", expand=True, padx=(14, 4), pady=9)
+        info.pack(side="left", fill="x", expand=True, padx=(10, 4), pady=9)
 
         datos = item["datos"]
         hallazgos = nucleo.diagnosticar(datos)
-        estado, clase_estado = nucleo.estado_general(hallazgos)
-        pil = {
-            "pill-ok": (VERDE, "#052e23"),
-            "pill-warn": (AMBAR, "#3a2a08"),
-            "pill-mal": (ROJO, "#3f1212"),
-        }.get(clase_estado, (TEXTO2, FONDO))
-        color_estado, fondo_estado = pil
+        _estado, clase_estado = nucleo.estado_general(hallazgos)
+        color_estado, fondo_estado, borde_estado = _estado_colores(clase_estado)
 
-        resumen = f"#{item['num']:03d}  {nucleo.nombre_escaneo(datos, item['num'])}"
-        ctk.CTkLabel(info, text=resumen, font=("Segoe UI", 13, "bold"), text_color=TEXTO, anchor="w").pack(anchor="w")
+        linea1 = ctk.CTkFrame(info, fg_color="transparent")
+        linea1.pack(fill="x")
+        ctk.CTkLabel(
+            linea1, text=f"#{item['num']:03d}", font=_fm(8), text_color=ACENTO_CLARO,
+            fg_color="#14243d", corner_radius=6, padx=6, pady=1,
+        ).pack(side="left", padx=(0, 7))
+        ctk.CTkLabel(
+            linea1, text=nucleo.nombre_escaneo(datos, item["num"]), font=_f(12, "bold"), text_color=TEXTO,
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
 
         linea2 = ctk.CTkFrame(info, fg_color="transparent")
-        linea2.pack(fill="x", pady=(3, 0))
-        ctk.CTkLabel(linea2, text=f"{datos['Fecha']}   ", font=("Segoe UI", 11), text_color=TEXTO2).pack(side="left")
+        linea2.pack(fill="x", pady=(4, 0))
+        ctk.CTkLabel(linea2, text=str(datos.get("Fecha", "")), font=_fm(8, "normal"), text_color=TEXTO3).pack(
+            side="left"
+        )
         ctk.CTkLabel(
-            linea2,
-            text=estado.title(),
-            font=("Segoe UI", 10, "bold"),
-            text_color=color_estado,
-            fg_color=fondo_estado,
-            corner_radius=6,
-            padx=8,
-            pady=2,
-        ).pack(side="left")
+            linea2, text=_estado_corto(clase_estado), font=_f(9, "bold"), text_color=color_estado,
+            fg_color=fondo_estado, corner_radius=8, border_width=1, border_color=borde_estado,
+            padx=7, pady=1,
+        ).pack(side="left", padx=(8, 0))
 
-        ctk.CTkButton(
-            fila,
-            text="Sugerencias",
-            width=90,
-            height=30,
-            corner_radius=8,
-            fg_color="transparent",
-            border_width=1,
-            border_color=BORDE,
-            hover_color=CARD,
-            text_color=TEXTO,
-            font=("Segoe UI", 11),
-            command=lambda it=item: self._abrir_recomendaciones(it),
+        _btn_ghost(
+            fila, "", lambda it=item: self._eliminar_item(it), icono="trash", color="#fca5a5",
+            borde="#3a1a1e", hover="#2a1215", width=32, height=30,
         ).pack(side="right", padx=(0, 8), pady=9)
 
-        ctk.CTkButton(
-            fila,
-            text="PDF",
-            width=52,
-            height=30,
-            corner_radius=8,
-            fg_color="transparent",
-            border_width=1,
-            border_color=BORDE,
-            hover_color=ACENTO,
-            text_color=TEXTO,
-            font=("Segoe UI", 11, "bold"),
-            command=lambda it=item: self._pdf_de_item(it),
-        ).pack(side="right", padx=(0, 12), pady=9)
+        _btn_ghost(
+            fila, "PDF", lambda it=item: self._pdf_de_item(it), icono="report", color=TEXTO,
+            borde=BORDE, hover="#1d3a6e", width=58, height=30, font=_f(10, "bold"),
+        ).pack(side="right", padx=(0, 6), pady=9)
 
-        ctk.CTkButton(
-            fila,
-            text="Eliminar",
-            width=78,
-            height=30,
-            corner_radius=8,
-            fg_color="transparent",
-            border_width=1,
-            border_color="#7f1d1d",
-            hover_color="#7f1d1d",
-            text_color="#f87171",
-            font=("Segoe UI", 11),
-            command=lambda it=item: self._eliminar_item(it),
-        ).pack(side="right", pady=9)
+        _btn_ghost(
+            fila, "Sugerencias", lambda it=item: self._abrir_recomendaciones(it), icono="spark",
+            color=TEXTO, borde=BORDE, hover=CARD_2, width=98, height=30, font=_f(10),
+        ).pack(side="right", padx=(0, 6), pady=9)
 
     def _eliminar_item(self, item):
         if self.ocupado:
@@ -1596,8 +1950,8 @@ class App(ctk.CTk):
         nombre = nucleo.nombre_escaneo(item["datos"], item["num"])
         if not messagebox.askyesno(
             "Eliminar escaneo",
-            f"Se eliminara el escaneo #{item['num']:03d} ({nombre}) del servicio {self.servicio_activo}.\n\n"
-            "Esta accion no se puede deshacer. Continuar?",
+            f"Se eliminará el escaneo #{item['num']:03d} ({nombre}) del servicio {self.servicio_activo}.\n\n"
+            "Esta acción no se puede deshacer. ¿Continuar?",
         ):
             return
         if nucleo.eliminar_escaneo(self.servicio_activo, item["num"]):
@@ -1612,78 +1966,60 @@ class App(ctk.CTk):
         ctk.CTkLabel(
             self.frame_lista,
             text="COMPARACIONES GUARDADAS",
-            font=("Segoe UI", 11, "bold"),
+            font=_fm(8),
             text_color=TEXTO3,
             anchor="w",
-        ).pack(fill="x", padx=6, pady=(16, 2))
+        ).pack(fill="x", padx=6, pady=(16, 4))
         for comp in self.comparaciones:
             self._fila_comparacion(comp)
 
     def _fila_comparacion(self, comp):
-        fila = ctk.CTkFrame(self.frame_lista, corner_radius=10, fg_color=FONDO)
+        fila = ctk.CTkFrame(
+            self.frame_lista, corner_radius=12, fg_color="#0f1827", border_width=1, border_color="#1b2940"
+        )
         fila.pack(fill="x", pady=4, padx=2)
 
         info = ctk.CTkFrame(fila, fg_color="transparent")
-        info.pack(side="left", fill="x", expand=True, padx=(14, 4), pady=9)
+        info.pack(side="left", fill="x", expand=True, padx=(10, 4), pady=9)
 
         a = int(comp.get("Num_A", 0) or 0)
         b = int(comp.get("Num_B", 0) or 0)
         ctk.CTkLabel(
             info,
-            text=f"Comparacion  #{a:03d}  vs  #{b:03d}",
-            font=("Segoe UI", 13, "bold"),
+            text=f"#{a:03d}  →  #{b:03d}",
+            font=_fm(10),
             text_color=TEXTO,
             anchor="w",
         ).pack(anchor="w")
 
         linea2 = ctk.CTkFrame(info, fg_color="transparent")
-        linea2.pack(fill="x", pady=(3, 0))
+        linea2.pack(fill="x", pady=(4, 0))
         ctk.CTkLabel(
             linea2,
-            text=f"{comp.get('Creado', '')}   ",
-            font=("Segoe UI", 11),
-            text_color=TEXTO2,
+            text=f"{comp.get('Creado', '')}",
+            font=_fm(8, "normal"),
+            text_color=TEXTO3,
         ).pack(side="left")
         ctk.CTkLabel(
             linea2,
             text="PDF de diferencias",
-            font=("Segoe UI", 10, "bold"),
-            text_color=ACENTO,
-            fg_color="#0b2547",
-            corner_radius=6,
-            padx=8,
-            pady=2,
-        ).pack(side="left")
-
-        ctk.CTkButton(
-            fila,
-            text="Abrir PDF",
-            width=86,
-            height=30,
+            font=_f(9, "bold"),
+            text_color=ACENTO_CLARO,
+            fg_color="#14243d",
             corner_radius=8,
-            fg_color="transparent",
-            border_width=1,
-            border_color=BORDE,
-            hover_color=ACENTO,
-            text_color=TEXTO,
-            font=("Segoe UI", 11, "bold"),
-            command=lambda c=comp: self._abrir_comparacion(c),
+            padx=7,
+            pady=1,
+        ).pack(side="left", padx=(8, 0))
+
+        _btn_ghost(
+            fila, "", lambda c=comp: self._eliminar_comparacion(c), icono="trash", color="#fca5a5",
+            borde="#3a1a1e", hover="#2a1215", width=32, height=30,
         ).pack(side="right", padx=(0, 8), pady=9)
 
-        ctk.CTkButton(
-            fila,
-            text="Eliminar",
-            width=78,
-            height=30,
-            corner_radius=8,
-            fg_color="transparent",
-            border_width=1,
-            border_color="#7f1d1d",
-            hover_color="#7f1d1d",
-            text_color="#f87171",
-            font=("Segoe UI", 11),
-            command=lambda c=comp: self._eliminar_comparacion(c),
-        ).pack(side="right", pady=9)
+        _btn_ghost(
+            fila, "Abrir PDF", lambda c=comp: self._abrir_comparacion(c), icono="report", color=TEXTO,
+            borde=BORDE, hover="#1d3a6e", height=30, font=_f(10, "bold"), width=92,
+        ).pack(side="right", padx=(0, 6), pady=9)
 
     def _abrir_comparacion(self, comp):
         if self.ocupado:
@@ -1702,7 +2038,7 @@ class App(ctk.CTk):
             return
         self._set_ocupado(True)
         self._estado(
-            f"Regenerando comparacion #{int(comp.get('Num_A', 0)):03d} vs #{int(comp.get('Num_B', 0)):03d}...",
+            f"Regenerando comparación #{int(comp.get('Num_A', 0)):03d} vs #{int(comp.get('Num_B', 0)):03d}...",
             GRIS,
         )
         threading.Thread(target=self._hilo_regenerar_comparacion, args=(comp,), daemon=True).start()
@@ -1715,7 +2051,7 @@ class App(ctk.CTk):
                 item_a = next((i for i in self.historial if i["num"] == num_a), None)
                 item_b = next((i for i in self.historial if i["num"] == num_b), None)
                 if not item_a or not item_b:
-                    raise ValueError("Los escaneos de esta comparacion ya no existen en el historial.")
+                    raise ValueError("Los escaneos de esta comparación ya no existen en el historial.")
                 servicio = nucleo.cargar_servicio(self.servicio_activo)
                 et_a = f"#{num_a:03d}"
                 et_b = f"#{num_b:03d}"
@@ -1726,10 +2062,10 @@ class App(ctk.CTk):
                     nucleo.actualizar_comparacion(self.servicio_activo, comp.get("Id", ""), salida)
                 except Exception:
                     pass
-                self._terminar(True, f"Comparacion regenerada en Descargas: {os.path.basename(salida)}")
+                self._terminar(True, f"Comparación regenerada en Descargas: {os.path.basename(salida)}")
                 self._ui(lambda r=salida: os.startfile(r))
             except Exception as e:
-                self._terminar(False, f"Error al regenerar la comparacion: {e}")
+                self._terminar(False, f"Error al regenerar la comparación: {e}")
 
     def _eliminar_comparacion(self, comp):
         if self.ocupado:
@@ -1737,33 +2073,33 @@ class App(ctk.CTk):
         a = int(comp.get("Num_A", 0) or 0)
         b = int(comp.get("Num_B", 0) or 0)
         if not messagebox.askyesno(
-            "Eliminar comparacion",
-            f"Se quitara la comparacion #{a:03d} vs #{b:03d} del historial del servicio.\n\n"
-            "El PDF que ya esta en Descargas no se borra. Continuar?",
+            "Eliminar comparación",
+            f"Se quitará la comparación #{a:03d} vs #{b:03d} del historial del servicio.\n\n"
+            "El PDF que ya está en Descargas no se borra. ¿Continuar?",
         ):
             return
         if nucleo.eliminar_comparacion(self.servicio_activo, comp.get("Id", "")):
-            self._estado(f"Comparacion #{a:03d} vs #{b:03d} eliminada del historial.", AMBAR)
+            self._estado(f"Comparación #{a:03d} vs #{b:03d} eliminada del historial.", AMBAR)
         else:
-            self._estado("No se pudo eliminar la comparacion.", ROJO)
+            self._estado("No se pudo eliminar la comparación.", ROJO)
         self._refrescar_historial()
 
     def iniciar_escaneo(self):
         if self.ocupado:
-            self._estado("Espera a que termine la tarea actual para escanear de nuevo.", AMBAR)
+            self._estado("Esperá a que termine la tarea actual para escanear de nuevo.", AMBAR)
             return
         if not self.servicio_activo:
-            self._estado("Primero crea un servicio para asociar los escaneos.", AMBAR)
+            self._estado("Primero creá un servicio para asociar los escaneos.", AMBAR)
             self._traer_al_frente()
-            messagebox.showinfo("Sin servicio", "Primero crea un servicio para asociar los escaneos.")
+            messagebox.showinfo("Sin servicio", "Primero creá un servicio para asociar los escaneos.")
             self._dialogo_nuevo_servicio()
             return
         if not nucleo.es_admin():
             self._traer_al_frente()
             seguir = messagebox.askyesno(
                 "Sin permisos de administrador",
-                "No se estan ejecutando permisos de administrador:\n"
-                "no se podran leer temperaturas ni SMART detallado.\n\nQuieres continuar de todos modos?",
+                "No se están ejecutando permisos de administrador:\n"
+                "no se podrán leer temperaturas ni SMART detallado.\n\n¿Querés continuar de todos modos?",
             )
             if not seguir:
                 return
@@ -1788,14 +2124,14 @@ class App(ctk.CTk):
 
     def _iniciar_limpieza(self):
         if self.ocupado:
-            self._estado("Espera a que termine la tarea actual para limpiar temporales.", AMBAR)
+            self._estado("Esperá a que termine la tarea actual para limpiar temporales.", AMBAR)
             return
         if not nucleo.es_admin():
             self._traer_al_frente()
             seguir = messagebox.askyesno(
                 "Sin permisos de administrador",
                 "La limpieza de temporales del sistema requiere administrador.\n"
-                "Sin elevacion solo se limpiara la carpeta temporal del usuario.\n\nQuieres continuar de todos modos?",
+                "Sin elevación solo se limpiará la carpeta temporal del usuario.\n\n¿Querés continuar de todos modos?",
             )
             if not seguir:
                 return
@@ -1822,10 +2158,10 @@ class App(ctk.CTk):
         if self.ocupado:
             return
         if not nucleo.tecnico_licenciado():
-            messagebox.showinfo("Modo tecnico", "La revision fisica es una opcion del modo tecnico licenciado.")
+            messagebox.showinfo("Modo técnico", "La revisión física es una opción del modo técnico licenciado.")
             return
         if not self.servicio_activo:
-            messagebox.showinfo("Sin servicio", "Primero crea un servicio para asociar la revision.")
+            messagebox.showinfo("Sin servicio", "Primero creá un servicio para asociar la revisión.")
             self._dialogo_nuevo_servicio()
             return
         sid = self.servicio_activo
@@ -1848,24 +2184,40 @@ class App(ctk.CTk):
             ]
 
         dialogo = ctk.CTkToplevel(self)
-        dialogo.title("Revision fisica del equipo")
-        dialogo.geometry("560x680")
+        dialogo.title("Revisión física del equipo")
+        dialogo.configure(fg_color=FONDO)
+        dialogo.geometry("580x700")
         dialogo.transient(self)
         dialogo.grab_set()
-        ctk.CTkLabel(dialogo, text="Lista de revision fisica", font=("Segoe UI", 15, "bold"), text_color=TEXTO).pack(pady=(14, 2))
-        ctk.CTkLabel(dialogo, text=sid, font=("Segoe UI", 11), text_color=TEXTO3).pack()
+        dialogo.after(40, lambda: _titulo_oscuro(dialogo))
 
-        panel = ctk.CTkScrollableFrame(dialogo, width=520, height=330, fg_color=CARD, corner_radius=10)
-        panel.pack(padx=20, pady=(10, 6), fill="both", expand=True)
+        cab = ctk.CTkFrame(dialogo, fg_color="transparent")
+        cab.pack(fill="x", padx=24, pady=(20, 0))
+        _kicker(cab, "Modo técnico").pack(anchor="w")
+        ctk.CTkLabel(
+            cab, text="Revisión física del equipo", font=_f(18, "bold"), text_color=TEXTO, anchor="w"
+        ).pack(anchor="w", pady=(2, 0))
+        ctk.CTkLabel(cab, text=sid, font=_fm(9, "normal"), text_color=TEXTO3, anchor="w").pack(
+            anchor="w", pady=(3, 0)
+        )
+
+        panel = ctk.CTkScrollableFrame(
+            dialogo, width=520, height=330, fg_color=CARD, corner_radius=12, border_width=1, border_color=BORDE,
+            scrollbar_fg_color="transparent", scrollbar_button_color="#1c2b44",
+            scrollbar_button_hover_color=BORDE_FUERTE,
+        )
+        panel.pack(padx=24, pady=(12, 6), fill="both", expand=True)
         vars_chk = {}
         for titulo in items_checklist:
             var = BooleanVar(value=prev_items.get(titulo, False))
             vars_chk[titulo] = var
-            ctk.CTkCheckBox(panel, text=titulo, variable=var, font=("Segoe UI", 13)).pack(anchor="w", padx=12, pady=4)
+            _check(panel, titulo, var).pack(anchor="w", padx=12, pady=5)
 
-        ctk.CTkLabel(dialogo, text="Observaciones del tecnico", font=("Segoe UI", 12, "bold"), text_color=TEXTO).pack(anchor="w", padx=20, pady=(10, 2))
-        obs_txt = ctk.CTkTextbox(dialogo, height=90, font=("Segoe UI", 12))
-        obs_txt.pack(fill="x", padx=20, pady=(0, 10))
+        ctk.CTkLabel(
+            dialogo, text="Observaciones del técnico", font=_f(11, "bold"), text_color="#cbd5e1", anchor="w"
+        ).pack(anchor="w", padx=24, pady=(10, 4))
+        obs_txt = _textbox(dialogo, height=88)
+        obs_txt.pack(fill="x", padx=24, pady=(0, 12))
         if prev.get("Observaciones"):
             obs_txt.insert("1.0", prev["Observaciones"])
 
@@ -1877,26 +2229,30 @@ class App(ctk.CTk):
                 messagebox.showerror("Error", str(e))
                 return
             dialogo.destroy()
-            self._estado("Revision fisica guardada y vinculada al servicio.", VERDE)
+            self._estado("Revisión física guardada y vinculada al servicio.", VERDE)
 
-        ctk.CTkButton(
-            dialogo, text="Guardar revision", height=36, fg_color=ACENTO, hover_color="#1d4ed8",
-            text_color="#ffffff", font=("Segoe UI", 13, "bold"), command=_guardar,
-        ).pack(fill="x", padx=20, pady=(0, 16))
+        botones = ctk.CTkFrame(dialogo, fg_color="transparent")
+        botones.pack(fill="x", padx=24, pady=(0, 18))
+        _btn_ghost(botones, "Cancelar", dialogo.destroy, height=40, font=_f(12, "bold")).pack(
+            side="left", expand=True, fill="x", padx=(0, 6)
+        )
+        _btn_primario(botones, "Guardar revisión", _guardar, icono="check", height=40).pack(
+            side="left", expand=True, fill="x", padx=(6, 0)
+        )
 
     def _reparar(self, accion, titulo):
         if self.ocupado:
-            self._estado(f"Espera a que termine la tarea actual para ejecutar {titulo}.", AMBAR)
+            self._estado(f"Esperá a que termine la tarea actual para ejecutar {titulo}.", AMBAR)
             return
         if not nucleo.tecnico_licenciado():
-            self._estado(f"{titulo}: necesitas iniciar sesion como tecnico licenciado.", AMBAR)
+            self._estado(f"{titulo}: necesitás iniciar sesión como técnico licenciado.", AMBAR)
             self._traer_al_frente()
-            messagebox.showinfo("Modo tecnico", "La seccion de reparacion es del modo tecnico licenciado.")
+            messagebox.showinfo("Modo técnico", "La sección de reparación es del modo técnico licenciado.")
             return
         if not self.servicio_activo:
-            self._estado(f"{titulo}: primero crea un servicio.", AMBAR)
+            self._estado(f"{titulo}: primero creá un servicio.", AMBAR)
             self._traer_al_frente()
-            messagebox.showinfo("Sin servicio", "Primero crea un servicio para registrar la reparacion.")
+            messagebox.showinfo("Sin servicio", "Primero creá un servicio para registrar la reparación.")
             self._dialogo_nuevo_servicio()
             return
         if not nucleo.es_admin():
@@ -1907,7 +2263,7 @@ class App(ctk.CTk):
         self._traer_al_frente()
         if not messagebox.askyesno(
             titulo,
-            f"Se ejecutara {titulo}.\nPuede tardar varios minutos y el equipo podria pedir un reinicio.\n\nContinuar?",
+            f"Se ejecutará {titulo}.\nPuede tardar varios minutos y el equipo podría pedir un reinicio.\n\n¿Continuar?",
         ):
             self._estado(f"{titulo}: cancelado.", AMBAR)
             return
@@ -1917,9 +2273,9 @@ class App(ctk.CTk):
             self._traer_al_frente()
             con_origen = messagebox.askyesno(
                 "DISM: origen de reparacion",
-                "Queres indicar un ISO de Windows (o un install.wim) como origen?\n\n"
-                "Elegi 'Si' si DISM fallo con 0x800f0915 o si no hay Internet.\n"
-                "Elegi 'No' para que Windows busque los archivos por Internet.",
+                "¿Querés indicar un ISO de Windows (o un install.wim) como origen?\n\n"
+                "Elegí «Sí» si DISM falló con 0x800f0915 o si no hay Internet.\n"
+                "Elegí «No» para que Windows busque los archivos por Internet.",
             )
             if con_origen:
                 ruta = filedialog.askopenfilename(
@@ -1930,7 +2286,7 @@ class App(ctk.CTk):
                     ],
                 )
                 if not ruta:
-                    self._estado("DISM cancelado: no se eligio origen.", AMBAR)
+                    self._estado("DISM cancelado: no se eligió origen.", AMBAR)
                     return
                 origen = ruta
 
@@ -1973,7 +2329,7 @@ class App(ctk.CTk):
         et_a = self.sel_a
         et_b = self.sel_b
         if not et_a or not et_b or et_a == et_b:
-            self._estado("Selecciona dos escaneos distintos para comparar.", AMBAR)
+            self._estado("Seleccioná dos escaneos distintos para comparar.", AMBAR)
             return
         item_a = self.opciones.get(et_a)
         item_b = self.opciones.get(et_b)
@@ -1981,7 +2337,7 @@ class App(ctk.CTk):
             return
 
         self._set_ocupado(True)
-        self._estado("Generando comparacion...", GRIS)
+        self._estado("Generando comparación...", GRIS)
         threading.Thread(target=self._hilo_comparar, args=(item_a, item_b), daemon=True).start()
 
     def _hilo_comparar(self, item_a, item_b):
@@ -1997,18 +2353,18 @@ class App(ctk.CTk):
                     pass
                 self._terminar(
                     True,
-                    f"Comparacion {et_a} vs {et_b} lista. PDF guardado en Descargas y agregado al historial: "
+                    f"Comparación {et_a} vs {et_b} lista. PDF guardado en Descargas y agregado al historial: "
                     f"{os.path.basename(salida)}",
                 )
             except Exception as e:
-                self._terminar(False, f"Error al generar la comparacion: {e}")
+                self._terminar(False, f"Error al generar la comparación: {e}")
 
     def _abrir_recomendaciones(self, item):
         if self.ocupado:
             return
         if not nucleo.tecnico_licenciado():
-            self._estado("Las recomendaciones manuales son del modo tecnico licenciado.", AMBAR)
-            messagebox.showinfo("Modo tecnico", "Inicia sesion como tecnico licenciado para editar las recomendaciones.")
+            self._estado("Las recomendaciones manuales son del modo técnico licenciado.", AMBAR)
+            messagebox.showinfo("Modo técnico", "Iniciá sesión como técnico licenciado para editar las recomendaciones.")
             return
 
         def _guardado():
@@ -2052,7 +2408,7 @@ class App(ctk.CTk):
             texto = mensaje
             if ok and len(self.historial) >= 2 and (self.sel_a is not None) and (self.sel_b is not None):
                 if self.sel_a != self.sel_b:
-                    texto += f" Comparacion habilitada: {self.sel_a} vs {self.sel_b}."
+                    texto += f" Comparación habilitada: {self.sel_a} vs {self.sel_b}."
             self._estado(texto, VERDE if ok else ROJO)
             if abrir:
                 try:

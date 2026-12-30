@@ -46,7 +46,7 @@ def contexto_com():
                 pass
 
 
-VERSION = "3.42"
+VERSION = "3.43"
 UMBRAL_BATERIA_ATENCION = 60
 UMBRAL_BATERIA_PROBLEMA = 35
 UMBRAL_INICIO_ATENCION = 10
@@ -898,7 +898,10 @@ def crear_servicio(cliente, tecnico=""):
     ahora = datetime.now()
     prefijo = ahora.strftime("SRV-%Y%m%d-")
     existentes = [d for d in os.listdir(dir_raiz_servicios()) if re.match(rf"^{prefijo}\d{{3}}$", d)]
-    num = len(existentes) + 1
+    # Usar el mayor numero existente + 1: si se borro un servicio intermedio,
+    # len() reutilizaria un ID que ya existe y pisaria sus datos.
+    numeros = [int(d[-3:]) for d in existentes]
+    num = max(numeros) + 1 if numeros else 1
     sid = f"{prefijo}{num:03d}"
     carpeta = os.path.join(dir_raiz_servicios(), sid)
     os.makedirs(os.path.join(carpeta, "escaneos"), exist_ok=True)
