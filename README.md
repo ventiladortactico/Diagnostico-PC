@@ -77,6 +77,7 @@ Ese `.exe` es portable: podés copiarlo a un pendrive y ejecutarlo sin instalar 
 | `backend/appsscript.json` | Manifiesto del Web App de Apps Script |
 | `firestore.rules` | Reglas de seguridad de Firestore |
 | `docs/FIREBASE.md` | Guía de configuración de Firebase |
+| `docs/PRUEBA_MANUAL.md` | Lista de prueba manual antes de publicar una versión |
 | `compilar.bat` | Compila el ejecutable con PyInstaller |
 | `requirements.txt` | Dependencias para compilar el ejecutable |
 

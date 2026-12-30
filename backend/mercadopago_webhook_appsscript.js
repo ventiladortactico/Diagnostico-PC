@@ -292,9 +292,10 @@ function evaluarOrden(ordenId, pid, token, precio, dias) {
 
   // En Orders, status "processed" significa que la order se proceso, pero el
   // detalle indica si el dinero se acredito. Sin este chequeo se activaria una
-  // cuenta con un pago rechazado.
+  // cuenta con un pago rechazado o devuelto. Solo vale "accredited":
+  // "partially_refunded" significa que devolvieron parte de la plata.
   if (estado !== 'processed' ||
-      (detalle && detalle !== 'accredited' && detalle !== 'partially_refunded')) {
+      (detalle && detalle !== 'accredited')) {
     return {
       ok: true,
       nota: 'orden_no_acreditada',
@@ -460,6 +461,15 @@ function procesarPago(pagoId, pid, token, precio, dias, origen) {
   var pago = mpGet('/v1/payments/' + encodeURIComponent(pagoId), token);
   if (!pago || String(pago.status) !== 'approved') {
     return responder({ ok: true, nota: 'no_aprobado', estado: pago && pago.status });
+  }
+  // Un pago con devolucion parcial sigue figurando como "approved". Si ya se
+  // devolvio parte de la plata, no se acredita la licencia.
+  if (Number(pago.transaction_amount_refunded || 0) > 0) {
+    avisarAdmin(
+      'Pago OptiChek con devolucion',
+      'Pago ' + pagoId + ' con $' + pago.transaction_amount_refunded + ' devueltos'
+    );
+    return responder({ ok: true, nota: 'pago_devuelto', estado: pago.status });
   }
 
   // Si el pago ya se acredito, no se vuelve a evaluar (evita alertas de monto
