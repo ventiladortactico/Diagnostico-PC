@@ -177,6 +177,9 @@ def _btn_primario(master, texto, command, icono=None, height=40, font=None, **kw
 
 def _btn_ghost(master, texto, command, icono=None, color=TEXTO, borde=BORDE, hover=CARD_2,
                height=34, font=None, icono_color=None, **kwargs):
+    # CustomTkinter 6 rechaza border_color="transparent": el boton sin borde
+    # se hace con border_width=0.
+    sin_borde = borde in (None, "transparent")
     return ctk.CTkButton(
         master,
         text=texto,
@@ -185,8 +188,8 @@ def _btn_ghost(master, texto, command, icono=None, color=TEXTO, borde=BORDE, hov
         corner_radius=10,
         fg_color=GHOST,
         hover_color=hover,
-        border_width=1,
-        border_color=borde,
+        border_width=0 if sin_borde else 1,
+        border_color=None if sin_borde else borde,
         text_color=color,
         font=font or _f(12),
         image=_icono(icono, icono_color or color, 15) if icono else None,
